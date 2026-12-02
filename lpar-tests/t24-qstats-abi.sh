@@ -35,7 +35,7 @@ log "=== T24 netdev qstats ABI on $IFACE ==="
 
 if [[ -z "$KERNEL_SRC" || ! -f "$KERNEL_SRC/Documentation/netlink/specs/netdev.yaml" ]]; then
 	log "SKIP T24: kernel source not found (set KERNEL_SRC=/path/to/linux)"
-	log "  Looked in: $(dirname "$ROOT")/linux, /usr/src/linux, /root/linux, /root/ming/linux"
+	log "  Looked in: \$KERNEL_SRC, /lib/modules/\$(uname -r)/{source,build}, /data/net-next, /data/wt-*, /usr/src/kernels/*"
 	log "  Need: \$KERNEL_SRC/Documentation/netlink/specs/netdev.yaml"
 	exit 0
 fi
@@ -76,13 +76,15 @@ import importlib.util, types
 ynl_lib = os.path.join(kernel_src, "tools/testing/selftests/net/lib/py")
 spec_dir = os.path.join(kernel_src, "Documentation/netlink/specs")
 
-sys.path.insert(0, ynl_lib)
+# ynl.py uses relative imports (from .consts), so put the PARENT of the
+# py/ directory on sys.path and import it as a package.
+sys.path.insert(0, os.path.dirname(ynl_lib))
 
 # The ynl module expects SPEC_PATH to resolve to the kernel spec dir;
 # patch it before importing so NetdevFamily picks up the right yaml.
 import pathlib
 # Monkey-patch after import
-from ynl import YnlFamily
+from py.ynl import YnlFamily
 from pathlib import Path
 
 class NetdevFamily(YnlFamily):
@@ -93,7 +95,11 @@ class NetdevFamily(YnlFamily):
 
 netfam = NetdevFamily(recv_size=4096)
 
-req = {"scope": scope}
+# qstats-scope is a flags attribute (single "queue" bit) since ~6.9:
+# device scope is the absence of the flag, not a "device" value.
+req = {}
+if scope == "queue":
+    req["scope"] = ["queue"]
 if ifidx_flt is not None:
     req["ifindex"] = ifidx_flt
 
@@ -115,6 +121,11 @@ tmpdev=$(mktemp)
 _qstats_dump "$tmpdev" "device" "$IFINDEX" || true
 
 err=$(python3 -c "import json,sys; d=json.load(open('$tmpdev')); print(d.get('error',''))" 2>/dev/null || true)
+# A crashed helper writes a traceback to .err and leaves the json empty; that
+# used to be reported as "no qstats entries" and skipped the whole test.
+if [[ -s "${tmpdev}.err" ]]; then
+	die "qstats device dump failed: $(tail -2 "${tmpdev}.err" | tr '\n' ' ')"
+fi
 if [[ -n "$err" ]]; then
 	if echo "$err" | grep -qi "not supported\|EOPNOTSUPP\|no attribute\|NlError"; then
 		log "SKIP T24: qstats not supported by this kernel/driver (error: $err)"

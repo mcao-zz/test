@@ -27,4 +27,4 @@ sudo ./run_all.sh                     # MQ + LEGACY adapters from lab.conf
 
 `KERNEL_SRC` is optional: used only for **t24** (netdev qstats ABI). Set
 it in `lab.conf` or rely on auto-detect (`/lib/modules/$(uname -r)/source`,
-`/root/ming/linux`, etc. — see `find_kernel_src` in `env.sh`).
+`/data/net-next`, etc. — see `find_kernel_src` in `env.sh`).

@@ -874,14 +874,17 @@ preflight_adapter() {
 # Kernel tree with netdev.yaml and ynl, for t24. The running kernel's
 # /lib/modules links (set by modules_install) come first.
 find_kernel_src() {
+	# Needs both the netdev spec and ynl.py: t24 drives NETDEV_CMD_QSTATS_GET
+	# through the kernel's own ynl library. KERNEL_SRC wins if set.
 	local c
-	for c in "/lib/modules/$(uname -r)/source" "/lib/modules/$(uname -r)/build" \
-		"$(dirname "$ROOT")/linux" /usr/src/linux /root/linux /data/ming/linux; do
-		if [[ -f "$c/Documentation/netlink/specs/netdev.yaml" &&
-		      -f "$c/tools/testing/selftests/net/lib/py/ynl.py" ]]; then
-			readlink -f "$c"
-			return 0
-		fi
+	for c in ${KERNEL_SRC:+"$KERNEL_SRC"} \
+		"/lib/modules/$(uname -r)/source" "/lib/modules/$(uname -r)/build" \
+		"$(dirname "$ROOT")/linux" /data/net-next /data/wt-* /usr/src/kernels/* \
+		/usr/src/linux /root/linux; do
+		[[ -f "$c/Documentation/netlink/specs/netdev.yaml" &&
+		   -f "$c/tools/testing/selftests/net/lib/py/ynl.py" ]] || continue
+		readlink -f "$c"
+		return 0
 	done
 }
 
@@ -1958,7 +1961,8 @@ harness_baseline_capture() {
 
 restore_state() {
 	[[ "$_HB_RESTORE" = 1 && "$_HB_CAPTURED" = 1 ]] || return 0
-	[[ -e "/sys/class/net/${IFACE:-}" ]] || return 0
+	# NB: bare /sys/class/net/ exists, so IFACE must be non-empty.
+	[[ -n "${IFACE:-}" && -e "/sys/class/net/$IFACE" ]] || return 0
 	local changed="" mtu rx tx
 
 	# MTU first: a jumbo MTU left behind distorts every later measurement.

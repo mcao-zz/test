@@ -26,7 +26,7 @@ IPERF_AUTO_INSTALL=1
 
 # Optional: kernel tree with Documentation/netlink/specs/netdev.yaml (t24).
 # If unset, env.sh tries /lib/modules/$(uname -r)/{source,build} and common paths.
-# KERNEL_SRC=/root/ming/linux
+# KERNEL_SRC=/data/net-next
 
 # Optional: fail preflight when uname -r does not match this git short SHA.
 # EXPECT_KERNEL=79196e84b5aa
