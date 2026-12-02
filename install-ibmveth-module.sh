@@ -7,7 +7,7 @@ set -e
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Default source tree location
-SOURCE_TREE="${SOURCE_TREE:-/root/ming/net-next}"
+SOURCE_TREE="${SOURCE_TREE:-/data/net-next}"
 
 # Default module installation directory
 MODULE_DIR="${MODULE_DIR:-/lib/modules/$(uname -r)/kernel/drivers/net/ethernet/ibm}"
@@ -100,7 +100,17 @@ else
     ip link set net0 down 2>/dev/null || true
 
     # Unload module
-    rmmod ibmveth 2>/dev/null || true
+    # refuse to unload the driver that carries our own management session
+_mgmt=$(ip route show default 2>/dev/null | awk '$1 == "default" { print $5; exit }')
+if [ -n "$_mgmt" ]; then
+  _drv=$(basename "$(readlink -f "/sys/class/net/$_mgmt/device/driver" 2>/dev/null)" 2>/dev/null)
+  if [ "$_drv" = ibmveth ] && [ "${FORCE_RELOAD:-0}" != 1 ]; then
+    echo "REFUSING: management interface $_mgmt is ibmveth; rmmod would drop this session." >&2
+    echo "  Use an LPAR whose mgmt NIC is not ibmveth, or set FORCE_RELOAD=1 (console needed)." >&2
+    exit 1
+  fi
+fi
+rmmod ibmveth 2>/dev/null || true
     sleep 1
 
     # Reload with optional debug

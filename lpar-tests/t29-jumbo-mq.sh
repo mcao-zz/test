@@ -28,7 +28,7 @@ t29_cleanup() {
 	[[ -n "$pool_path" && -n "$old_num" ]] && echo "$old_num" >"$pool_path/num" 2>/dev/null || true
 	[[ -n "$old_mtu" ]] && ip link set "$IFACE" mtu "$old_mtu" 2>/dev/null || true
 }
-trap t29_cleanup EXIT
+trap 't29_cleanup; restore_state' EXIT
 
 need_root
 need_peer

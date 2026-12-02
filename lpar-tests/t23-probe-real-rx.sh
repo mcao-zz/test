@@ -37,6 +37,7 @@ ok "pre-reload max_rx=$max_before"
 log "reload ibmveth for fresh probe (IBMVETH_KO=${IBMVETH_KO:-modprobe})..."
 iface_down
 sleep 1
+assert_reload_safe
 rmmod ibmveth 2>/dev/null || log "WARN: rmmod ibmveth (may already be unloaded)"
 sleep 2
 if [[ "$DYNDBG" = 1 ]]; then

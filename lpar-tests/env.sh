@@ -80,6 +80,32 @@ need_root() {
 	[[ $(id -u) -eq 0 ]] || die "run as root"
 }
 
+# --- mgmt-NIC safety: never reload a module that carries the session ---------
+# rmmod ibmveth unloads EVERY ibmveth netdev, including a mgmt interface that
+# may be the default route. On such an LPAR the reload drops our own session and
+# any jump host, so refuse unless the operator insists (console access present).
+mgmt_iface() {
+	ip route show default 2>/dev/null | awk '$1 == "default" { print $5; exit }'
+}
+iface_driver() {
+	basename "$(readlink -f "/sys/class/net/$1/device/driver" 2>/dev/null)" 2>/dev/null
+}
+assert_reload_safe() {
+	local mg drv
+	mg=$(mgmt_iface)
+	[[ -n "$mg" ]] || return 0
+	drv=$(iface_driver "$mg")
+	[[ "$drv" = ibmveth ]] || return 0
+	if [[ "${FORCE_RELOAD:-0}" = 1 ]]; then
+		log "WARN: mgmt interface $mg is ibmveth; reloading anyway (FORCE_RELOAD=1)"
+		return 0
+	fi
+	die "refusing to reload ibmveth: management interface $mg (default route) is ibmveth.
+     rmmod unloads it too, which drops this session and any jump host.
+     Run this on an LPAR whose mgmt NIC uses another driver, or re-run with
+     FORCE_RELOAD=1 from a confirmed serial/HMC console."
+}
+
 need_peer() {
 	[[ -n "$PEER" ]] || die "set PEER= on the sudo line (sudo clears exports), e.g. sudo IFACE=env9 PEER=192.168.1.153 $0"
 	PEER="${PEER%%/*}"
@@ -648,6 +674,7 @@ ensure_ibmveth_dyndbg() {
 	iface_up 2>/dev/null || true
 	iface_down 2>/dev/null || true
 	sleep 1
+	assert_reload_safe
 	rmmod ibmveth 2>/dev/null || log "WARN: rmmod ibmveth (may already be unloaded)"
 	sleep 2
 	load_ibmveth "+p"
@@ -849,7 +876,7 @@ preflight_adapter() {
 find_kernel_src() {
 	local c
 	for c in "/lib/modules/$(uname -r)/source" "/lib/modules/$(uname -r)/build" \
-		"$(dirname "$ROOT")/linux" /usr/src/linux /root/linux /root/ming/linux; do
+		"$(dirname "$ROOT")/linux" /usr/src/linux /root/linux /data/ming/linux; do
 		if [[ -f "$c/Documentation/netlink/specs/netdev.yaml" &&
 		      -f "$c/tools/testing/selftests/net/lib/py/ynl.py" ]]; then
 			readlink -f "$c"
@@ -1363,6 +1390,7 @@ health_unload_probe() {
 	saved_ip=$(save_iface_ipv4)
 	iface_down 2>/dev/null || true
 	sleep 1
+	assert_reload_safe
 	if ! rmmod ibmveth 2>/dev/null; then
 		log "WARN: rmmod ibmveth failed (module busy? holders=$(ls /sys/module/ibmveth/holders 2>/dev/null | tr '\n' ' '))"
 		_health_fail_mode && die "CHECK_HEALTH: rmmod failed"
@@ -1908,3 +1936,75 @@ EOF
 	# Geometry for MQ spread, then prove multi-queue receive.
 	prove_mq_rx_under_load "gate-mq-rx"
 }
+
+# --- harness state restore --------------------------------------------------
+# Tests mutate channel counts, MTU and link state. With `set -e` + die(), a
+# mid-test failure would otherwise leave the adapter at RX=1 or down, and the
+# next test runs against a box in an unknown state. Baseline is captured when
+# this file is sourced; restore_state() puts it back, and the EXIT trap runs it
+# even when the test fails. Replaces nothing: it chains any pre-existing trap.
+_HB_RESTORE=${HARNESS_RESTORE:-1}
+_HB_ARMED=0
+_HB_CAPTURED=0
+
+harness_baseline_capture() {
+	[[ -e "/sys/class/net/${IFACE:-}" ]] || return 0
+	_HB_MTU=$(cat "/sys/class/net/$IFACE/mtu" 2>/dev/null)
+	_HB_RX=$(current_rx 2>/dev/null)
+	_HB_TX=$(current_tx 2>/dev/null)
+	_HB_CAPTURED=1
+	return 0
+}
+
+restore_state() {
+	[[ "$_HB_RESTORE" = 1 && "$_HB_CAPTURED" = 1 ]] || return 0
+	[[ -e "/sys/class/net/${IFACE:-}" ]] || return 0
+	local changed="" mtu rx tx
+
+	# MTU first: a jumbo MTU left behind distorts every later measurement.
+	mtu=$(cat "/sys/class/net/$IFACE/mtu" 2>/dev/null)
+	if [[ -n "${_HB_MTU:-}" && "$mtu" != "$_HB_MTU" ]]; then
+		ip link set dev "$IFACE" mtu "$_HB_MTU" 2>/dev/null && changed+=" mtu=$_HB_MTU"
+	fi
+	# Channels cannot be changed while down, so bring the link up first.
+	if ! ip link show "$IFACE" 2>/dev/null | grep -qE '(^|,|<)UP(,|>)'; then
+		ip link set "$IFACE" up 2>/dev/null && changed+=" up"
+	fi
+	rx=$(current_rx 2>/dev/null)
+	if [[ -n "${_HB_RX:-}" && "$rx" != "$_HB_RX" ]]; then
+		if ethtool -L "$IFACE" rx "$_HB_RX" >/dev/null 2>&1; then
+			changed+=" rx=$_HB_RX"
+		else
+			log "WARN: could not restore rx=$_HB_RX (current $rx) on $IFACE"
+		fi
+	fi
+	tx=$(current_tx 2>/dev/null)
+	if [[ -n "${_HB_TX:-}" && "$tx" != "$_HB_TX" ]]; then
+		ethtool -L "$IFACE" tx "$_HB_TX" >/dev/null 2>&1 && changed+=" tx=$_HB_TX"
+	fi
+	[[ -n "$changed" ]] && log "restored $IFACE:$changed"
+	return 0
+}
+
+_harness_on_exit() {
+	local rc=$?
+	restore_state 2>/dev/null || true
+	[[ -n "${_HB_PREV_TRAP:-}" ]] && eval "$_HB_PREV_TRAP" || true
+	return $rc
+}
+
+harness_arm_restore() {
+	[[ "$_HB_ARMED" = 1 ]] && return 0
+	local prev
+	prev=$(trap -p EXIT 2>/dev/null)
+	if [[ -n "$prev" ]]; then
+		prev=${prev#trap -- }
+		prev=${prev% EXIT}
+		eval "_HB_PREV_TRAP=$prev"
+	fi
+	harness_baseline_capture
+	trap '_harness_on_exit' EXIT
+	_HB_ARMED=1
+}
+
+harness_arm_restore

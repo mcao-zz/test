@@ -43,7 +43,7 @@ t28_cleanup() {
 	inject_off
 	[[ -n "$stress_pid" ]] && kill "$stress_pid" 2>/dev/null || true
 }
-trap t28_cleanup EXIT
+trap 't28_cleanup; restore_state' EXIT
 
 need_root
 need_peer

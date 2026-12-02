@@ -37,6 +37,7 @@ log "saved IPv4: ${saved_ip:-none}"
 log "bringing down $IFACE and reloading ibmveth (IBMVETH_KO=${IBMVETH_KO:-modprobe})..."
 iface_down
 sleep 1
+assert_reload_safe
 rmmod ibmveth 2>/dev/null || log "WARN: rmmod ibmveth (may already be unloaded)"
 sleep 2
 if [[ "$DYNDBG" = 1 ]]; then

@@ -155,7 +155,7 @@ cleanup() {
 	stop_iperf_servers
 	kmemleak_note_paused
 }
-trap cleanup EXIT
+trap 'cleanup; restore_state' EXIT
 
 # Baseline before phase 0 so dyndbg reload growth is visible.
 health_baseline_init

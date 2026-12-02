@@ -38,7 +38,7 @@ t27_cleanup() {
 	ip maddr del "$T27_MADDR" dev "$IFACE" 2>/dev/null || true
 	[[ -n "$dd_restore" ]] && echo "$dd_restore" >"$DDC" 2>/dev/null || true
 }
-trap t27_cleanup EXIT
+trap 't27_cleanup; restore_state' EXIT
 
 need_root
 need_peer

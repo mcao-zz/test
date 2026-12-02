@@ -81,7 +81,7 @@ run() {
 cleanup() {
 	stop_iperf_servers
 }
-trap cleanup EXIT
+trap 'cleanup; restore_state' EXIT
 
 save_dmesg_mark
 assert_ibmveth_ko_loaded
