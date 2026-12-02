@@ -1,2 +1,8 @@
-verify-logs/*.log
+# per-LPAR configs: the real one is lab.conf (not committed); the example is
 lpar-tests/lab.conf
+lpar-tests/lab.conf.*
+!lpar-tests/lab.conf.example
+
+# test artefacts
+lpar-tests/verify-logs/
+verify-logs/*.log
