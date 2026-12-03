@@ -1606,6 +1606,227 @@ snapshot_rx_queue_packets() {
 	_qstats_rx_packets
 }
 
+# Print "qid rx_packets rx_hw_drops rx_alloc_fail" per RX queue.
+#
+# _qstats_rx_packets() only decodes RX_PACKETS (attr 8). The drop/alloc
+# counters are what separate the two failure modes of a starved queue:
+# rx-alloc-fail = the driver could not post buffers (skb/DMA), rx-hw-drops =
+# PHYP discarded frames because no buffer was posted. Attribute ids come from
+# Documentation/netlink/specs/netdev.yaml, where rx-packets is pinned at 8 and
+# the rest follow in order: rx-bytes 9, tx-packets 10, tx-bytes 11,
+# rx-alloc-fail 12, rx-hw-drops 13, rx-hw-drop-overruns 14.
+#
+# ibmveth samples PHYP's per-queue no-buffer word lazily (in the replenish that
+# only a poll runs, plus once before H_FREE_LOGICAL_LAN), so rx_hw_drops on a
+# queue that never polls stays frozen at its last value. Sample *after* ifdown
+# to recover what a wedged queue actually dropped.
+_qstats_rx_q() {
+	command -v python3 >/dev/null 2>&1 || return 0
+	python3 - "$IFACE" 2>/dev/null <<'PYEOF' || true
+import socket, struct, sys
+s = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 16)
+s.bind((0, 0))
+seq = 0
+def attr(t, data):
+    a = struct.pack("HH", 4 + len(data), t) + data
+    return a + b"\0" * (-len(a) % 4)
+def req(fam, cmd, flags, attrs):
+    global seq
+    seq += 1
+    body = struct.pack("BBH", cmd, 1, 0) + attrs
+    s.send(struct.pack("IHHII", 16 + len(body), fam, flags, seq, 0) + body)
+    out = []
+    while True:
+        buf = s.recv(1 << 16)
+        off = 0
+        while off < len(buf):
+            ln, typ = struct.unpack_from("IH", buf, off)
+            if typ == 3:
+                return out
+            if typ == 2:
+                err = struct.unpack_from("i", buf, off + 16)[0]
+                if err:
+                    raise OSError(-err, "netlink")
+                return out
+            a, p = {}, off + 20
+            while p < off + ln:
+                al, at = struct.unpack_from("HH", buf, p)
+                a[at & 0x3fff] = buf[p + 4:p + al]
+                p += (al + 3) & ~3
+            out.append(a)
+            off += (ln + 3) & ~3
+        if not flags & 0x300:
+            return out
+def uint(b):
+    return struct.unpack("Q" if len(b) == 8 else "I", b)[0]
+fam = req(0x10, 3, 1, attr(2, b"netdev\0"))[0]
+fid = struct.unpack("H", fam[1][:2])[0]
+idx = socket.if_nametoindex(sys.argv[1])
+for q in req(fid, 12, 0x301,
+             attr(1, struct.pack("I", idx)) + attr(4, struct.pack("I", 1))):
+    if uint(q.get(2, b"\0\0\0\0")) == 0 and 3 in q:
+        print(uint(q[3]), uint(q.get(8, b"\0" * 8)),
+              uint(q.get(13, b"\0" * 8)), uint(q.get(12, b"\0" * 8)))
+PYEOF
+}
+
+# "qid irq rx_packets rx_hw_drops rx_alloc_fail" per live RX queue.
+# irq from /proc/interrupts, the rest from qstats. Empty when qstats is
+# unavailable (pre-s2 kernel); callers must then fall back to irq only.
+snapshot_rx_queue_stats() {
+	local vio qs
+	vio=$(iface_vio_id)
+	qs=$(_qstats_rx_q | tr '\n' ' ')
+	awk -v iface="$IFACE" -v vio="$vio" -v qs="$qs" '
+		BEGIN {
+			maxq = -1
+			n = split(qs, f, " ")
+			for (i = 1; i + 3 <= n; i += 4) {
+				pk[f[i]] = f[i + 1]
+				hd[f[i]] = f[i + 2]
+				af[f[i]] = f[i + 3]
+				seen[f[i]] = 1
+				if (f[i] + 0 > maxq)
+					maxq = f[i] + 0
+			}
+		}
+		$1 ~ /^[0-9]+:/ {
+			name = $NF
+			sum = 0
+			for (i = 2; i < NF; i++) {
+				if ($i ~ /^[0-9]+$/)
+					sum += $i + 0
+				else
+					break
+			}
+			q = -1
+			if (name == iface)
+				q = 0
+			else if (vio != "" && name ~ ("^ibmveth-" vio "-rx[0-9]+$")) {
+				q = name
+				sub("^ibmveth-" vio "-rx", "", q)
+				q = q + 0
+			}
+			if (q >= 0) {
+				irq[q] = sum
+				seen[q] = 1
+				if (q > maxq)
+					maxq = q
+			}
+		}
+		END {
+			for (i = 0; i <= maxq; i++)
+				if (i in seen)
+					printf "%d %.0f %.0f %.0f %.0f\n", i, irq[i], pk[i], hd[i], af[i]
+		}
+	' /proc/interrupts
+}
+
+# Per-queue verdict table from four snapshot_rx_queue_stats files:
+#   $1,$2 = baseline before/after (which queues are live under this traffic)
+#   $3,$4 = window before/after  (is the queue still moving now)
+# Prints "qid base_pk_delta now_pk_delta status". Only STARVED is a failure:
+#
+#   moving    np>0 or ni>0 in the window
+#   idle      did not move in the baseline either (RSS never used it: not a bug)
+#   STARVED   moved in the baseline, flat now, and at least one other queue is
+#             still moving — i.e. the device is delivering, just not on this one
+#   flat      moved in the baseline, flat now, but *no* queue is moving at all:
+#             no traffic (or every queue dead), so nothing can be concluded
+#             about this queue. Without this state a peer-iperf that exited
+#             mid-run looks exactly like N starved queues.
+#   gone      the queue is absent from the window (ethtool -L shrank the count,
+#             or the device is down): it cannot be starved, it does not exist
+#   reset     a counter went backwards, so the queue was recreated/reallocated
+#             and the delta is meaningless
+#
+# The idle/gone/flat/reset states exist purely to keep the harness from
+# fabricating a wedge: only two flat snapshots of a queue that provably used to
+# carry traffic, while other queues still carry it, is evidence.
+rx_queue_report() {
+	awk -v f1="$1" -v f2="$2" -v f3="$3" -v f4="$4" '
+		function load(path, pk, irq,   line, f) {
+			while ((getline line < path) > 0) {
+				split(line, f, " ")
+				pk[f[1]] = f[3]
+				irq[f[1]] = f[2]
+				seen[f[1]] = 1
+			}
+			close(path)
+		}
+		BEGIN {
+			# Explicit loads, not FILENAME dispatch: callers legitimately pass
+			# the same snapshot twice (baseline == window).
+			load(f1, b0, bi0)
+			load(f2, b1, bi1)
+			load(f3, n0, ni0)
+			load(f4, n1, ni1)
+			for (q in seen) {
+				if ((q in n1) || (q in n0))
+					present[q] = 1
+				if ((n1[q] - n0[q]) > 0 || (ni1[q] - ni0[q]) > 0)
+					nmoving++
+			}
+			for (q in seen) {
+				bp = b1[q] - b0[q]
+				bi = bi1[q] - bi0[q]
+				np = n1[q] - n0[q]
+				ni = ni1[q] - ni0[q]
+				if (!(q in present))
+					st = "gone"
+				else if (np < 0 || ni < 0 || bp < 0 || bi < 0)
+					st = "reset"
+				else if ((bp > 0 || bi > 0) && np == 0 && ni == 0)
+					st = (nmoving > 0) ? "STARVED" : "flat"
+				else if (np > 0 || ni > 0)
+					st = "moving"
+				else
+					st = "idle"
+				printf "%d %d %d %s\n", q, bp, np, st
+			}
+		}
+	' </dev/null | sort -n
+}
+
+# Label the running ibmveth tree for evidence logs. The arm-in-open fix (v3.2)
+# adds no symbol; the refill work (v2-refill) does, so it is detectable.
+ibmveth_variant() {
+	if grep -qw ibmveth_refill_work /proc/kallsyms 2>/dev/null; then
+		echo "refill-work"
+	elif ! ethtool -S "$IFACE" 2>/dev/null |
+		grep -q '^ *replenish_add_buff_success:'; then
+		echo "pre-s2"
+	else
+		echo "s2-v2-or-arm-in-open"
+	fi
+}
+
+# Snapshot per-queue activity into a file: "qid irq rx_packets hw_drops
+# alloc_fail" (hw_drops/alloc_fail are 0 on trees without netdev qstats).
+rx_qsnap() { # $1=file
+	if snapshot_rx_queue_stats >"$1" 2>/dev/null && [[ -s "$1" ]]; then
+		return 0
+	fi
+	snapshot_rx_queue_activity 2>/dev/null |
+		awk '{ printf "%d %.0f %.0f 0 0\n", $1, $2, $3 }' >"$1"
+	return 0
+}
+
+# Total per-queue rx_packets recorded in a snapshot file ($1)
+rx_snap_sum() { awk '{ s += $3 } END { print s + 0 }' "$1"; }
+
+# Number of RX queues present in a snapshot file ($1)
+rx_snap_n() { awk 'END { print NR + 0 }' "$1"; }
+
+# Is this end's generator for the peer traffic still running? If the peer iperf
+# exited mid-round every queue goes flat, which without this check would read as
+# "N starved queues". Callers must treat a dead generator as inconclusive
+# instead of a wedge.
+peer_traffic_alive() {
+	[[ -n "${PEER_IPERF_PID:-}" ]] || return 1
+	kill -0 "$PEER_IPERF_PID" 2>/dev/null
+}
+
 # Read a line from the controlling terminal (works under sudo).
 tty_read() {
 	local prompt=$1
@@ -1634,6 +1855,8 @@ tty_read() {
 : "${PEER_SSH:=root@$PEER}"        # user@host for the peer
 : "${PEER_SSH_KEY:=/root/.ssh/lpar_tests_ed25519}"
 : "${PEER_SSH_OPTS:=-o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new}"
+: "${PEER_SSH_MUX:=1}"             # 1 = reuse one ssh connection to the peer
+: "${PEER_SSH_CTL:=/tmp/lpar-tests-ssh-%C}"
 : "${PEER_IPERF3:=iperf3}"
 : "${PEER_IPERF_PARALLEL:=4}"
 : "${PEER_IPERF_TIME:=0}"          # 0 = run until stopped
@@ -1645,8 +1868,24 @@ PEER_IPERF_PID=""
 peer_ssh() {
 	local args=()
 	[[ -r "$PEER_SSH_KEY" ]] && args=(-i "$PEER_SSH_KEY" -o IdentitiesOnly=yes)
+	# One multiplexed connection for the whole run. With AUTO_PEER_IPERF the
+	# peer sits under a UDP flood during the test, and a *fresh* handshake then
+	# takes 90 s or more: KEX competes with the flood for the peer's TX queue.
+	# A master opened before the flood turns every later call into a few bytes.
+	[[ "${PEER_SSH_MUX:-1}" = 1 ]] && args+=(-o ControlMaster=auto \
+		-o "ControlPath=${PEER_SSH_CTL}" -o ControlPersist=120)
 	# shellcheck disable=SC2086
 	ssh "${args[@]}" $PEER_SSH_OPTS "$PEER_SSH" "$@"
+}
+
+# Drop the multiplexed connection (no-op when muxing is off).
+peer_ssh_close() {
+	[[ "${PEER_SSH_MUX:-1}" = 1 ]] || return 0
+	local args=()
+	[[ -r "$PEER_SSH_KEY" ]] && args=(-i "$PEER_SSH_KEY" -o IdentitiesOnly=yes)
+	timeout 5 ssh "${args[@]}" -o "ControlPath=${PEER_SSH_CTL}" -O exit \
+		"$PEER_SSH" >/dev/null 2>&1 || true
+	return 0
 }
 
 peer_ssh_ready() {
@@ -1687,7 +1926,7 @@ start_peer_iperf() {
 		cmd+="$PEER_IPERF3 -c $ip -t $PEER_IPERF_TIME -P $PEER_IPERF_PARALLEL $udp -p $p >/dev/null 2>&1 & "
 	done
 	cmd+="wait"
-	stop_peer_iperf
+	stop_peer_clients
 	log "peer iperf: $PEER_SSH -> $ip ports [$ports] P=$PEER_IPERF_PARALLEL t=$PEER_IPERF_TIME"
 	# shellcheck disable=SC2086
 	peer_ssh "$cmd" >"$LOGDIR/peer-iperf.log" 2>&1 &
@@ -1763,9 +2002,35 @@ ensure_auto_peer_iperf() {
 	return 0
 }
 
+# Peer-side clients only: nothing local is touched, so this is safe to call
+# while the DUT's own iperf3 listeners are already running (start_peer_iperf
+# uses it to clear stragglers from a previous, possibly killed, run).
+stop_peer_clients() {
+	timeout 8 peer_ssh "pkill -x iperf3" >/dev/null 2>&1 || true
+	return 0
+}
+
+# Stop everything the suite started for peer traffic. ORDER MATTERS: the peer's
+# UDP clients exit on ICMP port-unreachable, so dropping the local listeners
+# stops the flood in milliseconds, while a peer_ssh pkill needs a handshake over
+# the very queue the flood is filling (measured: 90 s+ sobbing cleanup, and
+# cleanup is exactly when a killed run has no time). Local first, always.
 stop_peer_iperf() {
+	local pid
 	[[ -n "${PEER_IPERF_PID:-}" ]] && { kill "$PEER_IPERF_PID" 2>/dev/null || true; PEER_IPERF_PID=""; }
-	peer_ssh "pkill -x iperf3" >/dev/null 2>&1 || true
+	if [[ "${EXTERNAL_IPERF:-0}" != 1 ]]; then
+		# shellcheck disable=SC2046
+		for pid in $(ss -ltnp 2>/dev/null | awk '/iperf3/ {
+				while (match($0, /pid=[0-9]+/)) {
+					print substr($0, RSTART+4, RLENGTH-4)
+					$0 = substr($0, RSTART+RLENGTH)
+				}
+			}'); do
+			kill "$pid" 2>/dev/null || true
+		done
+	fi
+	stop_peer_clients
+	peer_ssh_close
 	return 0
 }
 

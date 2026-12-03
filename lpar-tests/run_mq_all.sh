@@ -190,6 +190,19 @@ trap 'cleanup; restore_state' EXIT
 health_baseline_init
 
 # ------------------------------------------------------------------
+# Phase 00 — harness self-test (no hardware, no traffic)
+#
+# The per-queue wedge verdicts t32/t33 print are only worth anything if the
+# detector cannot be fooled; t99 pins every known false-positive fixture (dead
+# load generator, RSS-idle queue, -L geometry change, counter reset). Run it
+# first so a red suite is not built on a broken detector.
+# ------------------------------------------------------------------
+if [[ "${SKIP_T99:-0}" != 1 ]]; then
+	log "========== PHASE 00: HARNESS SELF-TEST =========="
+	run t99-selftest bash "$DIR/t99-harness-selftest.sh"
+fi
+
+# ------------------------------------------------------------------
 # Phase 0 — Debug module load (dyndbg=+p) before any tests
 # ------------------------------------------------------------------
 if [[ "$DYNDBG" = 1 ]]; then
