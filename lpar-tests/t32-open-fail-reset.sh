@@ -43,6 +43,21 @@ save_dmesg_mark
 iface_up
 ping_ok
 
+# An idle device and a masked one look identical (no IRQ, no replenish, no
+# poll), so the masked-vs-delivering diagnosis is only meaningful while frames
+# are being offered. Start peer traffic when we own it; otherwise report raw
+# deltas and no verdict.
+T32_TRAFFIC=0
+T32_SERVERS=0
+if [[ "${AUTO_PEER_IPERF:-0}" = 1 ]] && peer_ssh_ready; then
+	# Peer clients need a listener on this side, exactly like the heavy gate.
+	RESTART_IPERF=1 start_iperf_servers >/dev/null 2>&1 && T32_SERVERS=1
+	if start_peer_iperf; then
+		T32_TRAFFIC=1
+		log "inbound peer traffic running for the duration of t32"
+	fi
+fi
+
 FS=/sys/kernel/debug/failslab
 fail_on() { # $1=probability
 	[[ -w $FS/probability ]] || return 1
@@ -56,30 +71,62 @@ fail_off() {
 	[[ -w $FS/probability ]] && echo 0 >"$FS/probability" 2>/dev/null || true
 	return 0
 }
-cleanup() { fail_off; }
+cleanup() {
+	fail_off
+	[[ "${T32_TRAFFIC:-0}" = 1 ]] && stop_peer_iperf
+	[[ "${T32_SERVERS:-0}" = 1 ]] && stop_iperf_servers
+}
 trap 'cleanup; restore_state' EXIT
 
 # Characterise a dead-but-UP adapter: was it ever armed (buffers posted) and
 # did its IRQs fire? replenish_add_buff_success flat == the first poll never ran,
 # which is the signature of the open -> first-poll kick being lost.
+# Snapshot the per-queue interrupt counters, keyed by queue, so a dead round can
+# be split into "PHYP masked it" vs "IRQ fired but NAPI delivered nothing".
+t32_irq_snap() {
+	grep -E " ${IFACE}\$|ibmveth-.*-rx" /proc/interrupts 2>/dev/null |
+		awk '{ name=$NF; for (i = 2; i < NF; i++) n += $i; print name, n }'
+}
+
 t32_diag_round() { # $1=tag $2=round
-	local tag=$1 n=$2 rb0 rb1 rx0 rx1 irq0 irq1
+	local tag=$1 n=$2 rb0 rb1 rx0 rx1 cyc0 cyc1 sum0 sum1 verdict
+
 	rb0=$(stat_val replenish_add_buff_success); rb0=${rb0:-0}
+	cyc0=$(stat_val replenish_task_cycles); cyc0=${cyc0:-0}
 	rx0=$(sum_rx_packets); rx0=${rx0:-0}
-	irq0=$(grep -E " ${IFACE}\$|ibmveth-.*-rx" /proc/interrupts 2>/dev/null |
-		awk '{s += $2} END {print s+0}')
+	t32_irq_snap >"$LOGDIR/t32-$tag-$n.irq0"
 	sleep "$T32_DIAG_SECS"
 	rb1=$(stat_val replenish_add_buff_success); rb1=${rb1:-0}
+	cyc1=$(stat_val replenish_task_cycles); cyc1=${cyc1:-0}
 	rx1=$(sum_rx_packets); rx1=${rx1:-0}
-	irq1=$(grep -E " ${IFACE}\$|ibmveth-.*-rx" /proc/interrupts 2>/dev/null |
-		awk '{s += $2} END {print s+0}')
+	t32_irq_snap >"$LOGDIR/t32-$tag-$n.irq1"
 
-	if [[ $((rb1 - rb0)) -eq 0 ]]; then
-		warn "$tag $n: RX dead and queues never armed (replenish_add_buff +0 in ${T32_DIAG_SECS}s) — first-poll kick lost"
+	sum0=$(awk '{s += $2} END {print s+0}' "$LOGDIR/t32-$tag-$n.irq0")
+	sum1=$(awk '{s += $2} END {print s+0}' "$LOGDIR/t32-$tag-$n.irq1")
+
+	# The split the driver review asked for. Without offered frames a healthy
+	# device is indistinguishable from a masked one, so only classify under load.
+	if [[ "${T32_TRAFFIC:-0}" != 1 ]]; then
+		verdict="no traffic offered — raw deltas only (rerun with AUTO_PEER_IPERF=1 for a mask-vs-poll verdict)"
+	elif [[ $((sum1 - sum0)) -eq 0 && $((rb1 - rb0)) -eq 0 && $((cyc1 - cyc0)) -eq 0 ]]; then
+		verdict="PHYP masked / no poll ran: irq +0, replenish +0, poll cycles +0"
+	elif [[ $((sum1 - sum0)) -eq 0 && $((rb1 - rb0)) -gt 0 ]]; then
+		verdict="armed but PHYP masked: buffers posted +$((rb1 - rb0)) yet irq +0"
+	elif [[ $((sum1 - sum0)) -gt 0 && $((rx1 - rx0)) -eq 0 ]]; then
+		verdict="IRQ delivering, NAPI not delivering frames: irq +$((sum1 - sum0)), rx +0"
+	elif [[ $((cyc1 - cyc0)) -gt 0 ]]; then
+		verdict="poll running but no frames: poll cycles +$((cyc1 - cyc0)), irq +$((sum1 - sum0))"
 	else
-		warn "$tag $n: RX dead but buffers were posted (+$((rb1 - rb0))) — armed yet not serving"
+		verdict="unclassified: irq +$((sum1 - sum0)), replenish +$((rb1 - rb0)), poll cycles +$((cyc1 - cyc0))"
 	fi
-	log "  rx_pkts +$((rx1 - rx0))  irq_calls +$((irq1 - irq0))  link=$(ip -br link show "$IFACE" | awk '{print $2}') irqs=$(count_iface_irqs) rx=$(current_rx)"
+	warn "$tag $n: $verdict"
+	log "  rx_pkts +$((rx1 - rx0))  irq_calls +$((sum1 - sum0))  replenish_add +$((rb1 - rb0))  poll_cycles +$((cyc1 - cyc0))"
+	log "  link=$(ip -br link show "$IFACE" | awk '{print $2}') irqs=$(count_iface_irqs) rx=$(current_rx)"
+	# Which queues are stuck fires vs moving?
+	if [[ "${T32_TRAFFIC:-0}" = 1 ]]; then
+		join -j1 "$LOGDIR/t32-$tag-$n.irq0" "$LOGDIR/t32-$tag-$n.irq1" 2>/dev/null |
+			awk '$3 - $2 == 0 { printf "    stuck irq: %s (%d)\n", $1, $3 }' | head -8
+	fi
 	dmesg 2>/dev/null | tail -25 >"$LOGDIR/t32-$tag-$n.dmesg" 2>/dev/null || true
 	log "  dmesg excerpt -> $LOGDIR/t32-$tag-$n.dmesg"
 }
