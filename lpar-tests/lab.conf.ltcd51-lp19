@@ -54,7 +54,12 @@ IPERF_AUTO_INSTALL=1
 
 MAX_NOBUF_DELTA=256
 DELAY=2
-PARALLEL_MAX_ERR_DELTA=4096
+# backstop only — the real parallel gate is NOBUF_PER_TRANSITION (see
+# parallel-stress.sh); 300 s of ifdown/up + -L churn on ltcd51 gave ~8k events
+# at ~12-34 per transition, which is expected, so an absolute limit here just
+# measures how much churn the run did.
+PARALLEL_MAX_ERR_DELTA=20000
+NOBUF_PER_TRANSITION=64
 
 # Optional: kernel tree with Documentation/netlink/specs/netdev.yaml (t24).
 # If unset, env.sh tries /lib/modules/$(uname -r)/{source,build} and common paths.
