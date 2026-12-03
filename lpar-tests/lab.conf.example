@@ -24,19 +24,16 @@ DUT_IP=192.168.1.133
 IBMVETH_KO=modprobe
 EXTERNAL_IPERF=1
 
-# T14 under load: allow brief rx_no_buffer spikes during ethtool -L scale-up
-# (default 64 is tight on ltcd51 with lab iperf; Δ~185 seen on 8→16).
-# T14 resize-under-load: no_buffer ticks per resize transition (185-462 seen
-# on ltcd51 with 4-stream inbound); 256 was too tight.
+# --- rx_no_buffer thresholds ---
+# no_buffer ticks once per queue reopen, not per second: every ethtool -L
+# resize and every ifdown/up frees the queue and drops what arrives until it
+# is refilled. So absolute limits only encode how much churn a test did.
+# T14 (resize under inbound RX): 185-462 seen on ltcd51 with 4-stream inbound.
 MAX_NOBUF_DELTA=1024
 DELAY=2
-# Parallel stress (300 s) tolerates this many rx_no_buffer events before it
-# fails; note the spelling: ..._DELTA, not ..._DALTA (a typo here is silently
-# ignored). ltcd51 sees 8k+ under 4-stream RX, lab iperf fewer.
-# backstop only — the real parallel gate is NOBUF_PER_TRANSITION (see
-# parallel-stress.sh); 300 s of ifdown/up + -L churn on ltcd51 gave ~8k events
-# at ~12-34 per transition, which is expected, so an absolute limit here just
-# measures how much churn the run did.
+# parallel-stress gates on events per churn transition (measured 8-34 on
+# ltcd51, lim 64 = ~2x margin); its absolute check is a runaway backstop only.
+# Mind the spelling: ..._DELTA, not ..._DALTA (a typo is silently ignored).
 PARALLEL_MAX_ERR_DELTA=20000
 NOBUF_PER_TRANSITION=64
 

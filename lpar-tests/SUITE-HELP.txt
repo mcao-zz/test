@@ -148,8 +148,12 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
                          qualification run: one red phase otherwise throws away
                          the remaining 20+ minutes.
     STRESS_SECS=300      parallel-stress duration (default 300)
-    PARALLEL_MAX_ERR_DELTA  rx_no_buffer events tolerated by parallel-stress
-                         (default 1000; ltcd51 needs ~8k under 4-stream RX)
+    PARALLEL_MAX_ERR_DELTA  Absolute rx_no_buffer backstop for parallel-stress
+                         (default 20000). The real gate is the next knob:
+    NOBUF_PER_TRANSITION no_buffer events allowed per churn transition, i.e.
+                         per ethtool -L resize or ifdown/up the test performs
+                         (default 64; measured 8-34 on ltcd51). A replenish bug
+                         shows up as this growing with load.
     FORCE_RELOAD=1       Reload the module even though the mgmt/default-route
                          NIC uses that same driver (default: refuse). Which
                          driver is "unsafe" follows the reload target, so it
