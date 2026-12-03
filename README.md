@@ -320,6 +320,17 @@ results are not interchangeable with LPAR sign-off.
 Scripts may reload `ibmveth`, bounce interfaces, and change queue
 counts. Prefer console or an alternate management path.
 
+A full run stops at the first failing test unless you ask otherwise:
+
+```bash
+sudo CONTINUE_ON_FAIL=1 ./run_mq_all.sh   # run everything, tally at the end
+```
+
+With `CONTINUE_ON_FAIL=1` each step is listed as PASS/FAIL in
+`========== PER-TEST RESULTS ==========` and the suite still exits non-zero, so
+a qualification run reports every problem in one pass instead of stopping at
+the first red phase.
+
 `rmmod ibmveth` unloads **every** ibmveth netdev, including one carrying the
 default route, so the suites refuse to reload when the mgmt NIC uses the driver
 being reloaded (`assert_reload_safe`, driver-aware: it also covers `ibmvnic`

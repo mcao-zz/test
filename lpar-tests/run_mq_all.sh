@@ -39,7 +39,7 @@ while [[ $# -gt 0 ]]; do
 		--help|-h|help)
 			exec "$DIR/suite-help.sh" mq
 			;;
-		EXTERNAL_IPERF=*|IBMVETH_KO=*|IFACE=*|PEER=*|DYNDBG=*|SIMPLE_IPERF=*|SKIP_*=*|NONINTERACTIVE=*|MIN_*=*|MAX_NOBUF_DELTA=*|MAX_ERR_DELTA=*|MQ_*=*|IPERF_*=*|LAB_FULL=*|DUT_IP=*|RESTART_IPERF=*|CHECK_HEALTH=*|CHECK_MEM=*|MEM_GROW_MB=*|MEM_FAIL=*|HEALTH_FAIL=*|HEALTH_UNLOAD=*|T14_CYCLE=*|T2[0-9]_*=*|MC_CHECK=*|RX_CYCLE=*|DELAY=*|KMEMLEAK_SCAN=*|KERNEL_SRC=*|PREFLIGHT=*|EXPECT_KERNEL=*)
+	EXTERNAL_IPERF=*|IBMVETH_KO=*|IFACE=*|PEER=*|DYNDBG=*|SIMPLE_IPERF=*|SKIP_*=*|NONINTERACTIVE=*|MIN_*=*|MAX_NOBUF_DELTA=*|MAX_ERR_DELTA=*|MQ_*=*|IPERF_*=*|LAB_FULL=*|DUT_IP=*|RESTART_IPERF=*|CHECK_HEALTH=*|CHECK_MEM=*|MEM_GROW_MB=*|MEM_FAIL=*|HEALTH_FAIL=*|HEALTH_UNLOAD=*|T14_CYCLE=*|T2[0-9]_*=*|MC_CHECK=*|RX_CYCLE=*|DELAY=*|KMEMLEAK_SCAN=*|KERNEL_SRC=*|PREFLIGHT=*|EXPECT_KERNEL=*|CONTINUE_ON_FAIL=*|PARALLEL_MAX_ERR_DELTA=*|STRESS_SECS=*|HEAVY_ROUNDS=*)
 			export "${1?}"
 			shift
 			;;
@@ -143,13 +143,42 @@ log "See $ROOT/TEST-PLAN.txt / TEST-PLAN-DEEP-DIVE.txt"
 [[ "${SKIP_T24:-0}" = 1 ]] || note_kernel_src
 
 run() {
-	local name=$1
+	local name=$1 rc=0
 	shift
 	log "######## START $name ########"
-	"$@"
-	log "######## DONE  $name ########"
-	health_check_after "$name"
+	if [[ "${CONTINUE_ON_FAIL:-0}" = 1 ]]; then
+		# Keep going after a failing test so one red phase does not throw
+		# away the rest of a 20-minute qualification run. Tests run as child
+		# processes, so their die/exit only fails that step.
+		"$@" || rc=$?
+	else
+		"$@"
+	fi
+	if [[ $rc -eq 0 ]]; then
+		log "######## DONE  $name ########"
+		_RUN_RESULTS+=("PASS  $name")
+	else
+		log "######## ${_C_RED}FAIL${_C_RST}  $name (rc=$rc) ########"
+		_RUN_RESULTS+=("FAIL  $name (rc=$rc)")
+		_RUN_FAILS=$(( _RUN_FAILS + 1 ))
+		last_result_failed=1
+	fi
+	if [[ "${CHECK_HEALTH:-0}" = 1 ]]; then
+		# A promoted health failure (HEALTH_FAIL=1) must not kill a
+		# continue-on-fail run either; record it as this test's failure.
+		if ! health_check_after "$name" && [[ "${CONTINUE_ON_FAIL:-0}" = 1 ]]; then
+			_RUN_RESULTS+=("FAIL  $name (health)")
+			_RUN_FAILS=$(( _RUN_FAILS + 1 ))
+		fi
+	fi
+	return 0
 }
+
+# Per-test result tally, printed at the end. With CONTINUE_ON_FAIL=1 a failing
+# step is recorded and the suite keeps running (still exits non-zero at the end).
+_RUN_RESULTS=()
+_RUN_FAILS=0
+last_result_failed=0
 
 cleanup() {
 	stop_iperf_servers
@@ -312,6 +341,19 @@ health_check_after "suite-end"
 health_summary
 health_unload_probe
 [[ "${CHECK_HEALTH:-0}" = 1 ]] && log "Health log: $LOGDIR/health-check.log"
+
+if [[ ${#_RUN_RESULTS[@]} -gt 0 ]]; then
+	log "========== PER-TEST RESULTS (CONTINUE_ON_FAIL=${CONTINUE_ON_FAIL:-0}) =========="
+	local_r=""
+	for local_r in "${_RUN_RESULTS[@]}"; do
+		log "  $local_r"
+	done
+	log "  --- ${#_RUN_RESULTS[@]} step(s), ${_RUN_FAILS} failed"
+fi
+if [[ "${_RUN_FAILS:-0}" -gt 0 ]]; then
+	log "${_C_RED}SUITE FAILED${_C_RST}: $_RUN_FAILS step(s) failed — see $LOGDIR and the per-test list above"
+	exit 1
+fi
 
 log "ALL REQUESTED TESTS PASSED — see $LOGDIR"
 log "Deep-dive by patch: $ROOT/TEST-PLAN-DEEP-DIVE.txt"

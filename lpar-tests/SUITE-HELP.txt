@@ -141,6 +141,15 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
                          /lib/modules for this kernel. Put it in lab.conf as
                          the LPAR default; IBMVETH_KO=<path> on the sudo line
                          overrides it for one run.
+    CONTINUE_ON_FAIL=1    Keep running after a failing test (default: stop at
+                         the first failure). Every step is recorded and the
+                         suite prints a PER-TEST RESULTS list at the end and
+                         still exits non-zero if anything failed. Use it for a
+                         qualification run: one red phase otherwise throws away
+                         the remaining 20+ minutes.
+    STRESS_SECS=300      parallel-stress duration (default 300)
+    PARALLEL_MAX_ERR_DELTA  rx_no_buffer events tolerated by parallel-stress
+                         (default 1000; ltcd51 needs ~8k under 4-stream RX)
     FORCE_RELOAD=1       Reload the module even though the mgmt/default-route
                          NIC uses that same driver (default: refuse). Which
                          driver is "unsafe" follows the reload target, so it
