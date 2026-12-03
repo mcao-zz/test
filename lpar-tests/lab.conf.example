@@ -42,6 +42,18 @@ IPERF_TIME=0
 # runs the mq profile above, then run_legacy_all.sh on each of these.
 # LEGACY="net0=10.48.36.153"
 
+# --- suite-owned peer iperf (optional) ---
+# Instead of logging into the peer by hand and starting clients, let the suite
+# do it. One-time setup on the peer (from a session that can log in there):
+#   ssh-copy-id -i /root/.ssh/lpar_tests_ed25519.pub root@192.168.100.2
+# Then set AUTO_PEER_IPERF=1 and the heavy-phase gate starts/stops the clients
+# itself (one iperf3 client per port in IPERF_PORTS, -P PEER_IPERF_PARALLEL).
+#AUTO_PEER_IPERF=1
+#PEER_SSH=root@192.168.100.2
+#PEER_SSH_KEY=/root/.ssh/lpar_tests_ed25519
+#PEER_IPERF_PARALLEL=4
+#PEER_IPERF_TIME=0
+
 # --- profile: legacy (uncomment & comment mq block above) ---
 # IFACE=net0
 # PEER=10.48.36.153

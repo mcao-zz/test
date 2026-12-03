@@ -1557,6 +1557,72 @@ tty_read() {
 # IPERF_PORTS first — stale -s after module reload often looks "up" but
 # clients never produce RX Δ.
 # EXTERNAL_IPERF=1: lab already runs server+client — do not touch iperf.
+# ---- suite-owned peer traffic (AUTO_PEER_IPERF=1) --------------------------
+# Inbound RX testing needs the PEER to send. Instead of logging into lp7 by hand,
+# the suite can drive it over ssh once a key is installed there:
+#   ssh-copy-id -i ${PEER_SSH_KEY}.pub root@<peer>
+: "${AUTO_PEER_IPERF:=0}"          # 1 = suite starts/stops peer iperf itself
+: "${PEER_SSH:=root@$PEER}"        # user@host for the peer
+: "${PEER_SSH_KEY:=/root/.ssh/lpar_tests_ed25519}"
+: "${PEER_SSH_OPTS:=-o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR -o StrictHostKeyChecking=accept-new}"
+: "${PEER_IPERF3:=iperf3}"
+: "${PEER_IPERF_PARALLEL:=4}"
+: "${PEER_IPERF_TIME:=0}"          # 0 = run until stopped
+PEER_IPERF_PID=""
+
+peer_ssh() {
+	local args=()
+	[[ -r "$PEER_SSH_KEY" ]] && args=(-i "$PEER_SSH_KEY" -o IdentitiesOnly=yes)
+	# shellcheck disable=SC2086
+	ssh "${args[@]}" $PEER_SSH_OPTS "$PEER_SSH" "$@"
+}
+
+peer_ssh_ready() {
+	[[ "${AUTO_PEER_IPERF:-0}" = 1 ]] || return 1
+	command -v ssh >/dev/null 2>&1 || { warn "AUTO_PEER_IPERF: no ssh client on DUT"; return 1; }
+	if ! peer_ssh true >/dev/null 2>&1; then
+		warn "AUTO_PEER_IPERF: cannot ssh $PEER_SSH"
+		warn "  install ${PEER_SSH_KEY}.pub in root@$PEER:/root/.ssh/authorized_keys"
+		warn "  or set PEER_SSH=user@host / PEER_SSH_KEY=/path/to/key"
+		return 1
+	fi
+	if ! peer_ssh "command -v $PEER_IPERF3" >/dev/null 2>&1; then
+		warn "AUTO_PEER_IPERF: $PEER_IPERF3 not installed on $PEER_SSH"
+		return 1
+	fi
+	return 0
+}
+
+# Start inbound traffic: peer runs one iperf3 client per port against DUT_IP.
+start_peer_iperf() {
+	local ip=${DUT_IP:-} ports=${IPERF_PORTS:-${IPERF_PORT_FIRST:-5201}} p cmd=""
+
+	[[ -n "$ip" ]] || ip=$(ip -4 -o addr show dev "$IFACE" 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+	[[ -n "$ip" ]] || { warn "start_peer_iperf: no DUT address on $IFACE (set DUT_IP)"; return 1; }
+
+	for p in $ports; do
+		cmd+="$PEER_IPERF3 -c $ip -t $PEER_IPERF_TIME -P $PEER_IPERF_PARALLEL -p $p >/dev/null 2>&1 & "
+	done
+	cmd+="wait"
+	log "peer iperf: $PEER_SSH -> $ip ports [$ports] P=$PEER_IPERF_PARALLEL t=$PEER_IPERF_TIME"
+	# shellcheck disable=SC2086
+	peer_ssh "$cmd" >"$LOGDIR/peer-iperf.log" 2>&1 &
+	PEER_IPERF_PID=$!
+	sleep 3
+	if ! kill -0 "$PEER_IPERF_PID" 2>/dev/null; then
+		warn "peer iperf exited immediately (see $LOGDIR/peer-iperf.log)"
+		PEER_IPERF_PID=""
+		return 1
+	fi
+	return 0
+}
+
+stop_peer_iperf() {
+	[[ -n "${PEER_IPERF_PID:-}" ]] && { kill "$PEER_IPERF_PID" 2>/dev/null || true; PEER_IPERF_PID=""; }
+	peer_ssh "pkill -f '$PEER_IPERF3 -c '" >/dev/null 2>&1 || true
+	return 0
+}
+
 start_iperf_servers() {
 	local p n=0 pid
 
@@ -1623,8 +1689,9 @@ start_iperf_servers() {
 stop_iperf_servers() {
 	local pid
 
+	[[ "${AUTO_PEER_IPERF:-0}" = 1 ]] && stop_peer_iperf
 	if [[ "${EXTERNAL_IPERF:-0}" = 1 ]]; then
-		log "EXTERNAL_IPERF=1 — not stopping iperf3 (lab-owned)"
+		log "EXTERNAL_IPERF=1 — not stopping local iperf3 (lab-owned)"
 		IPERF_SERVER_PIDS=
 		return 0
 	fi
@@ -1815,6 +1882,30 @@ prompt_start_inbound_iperf() {
 			| awk '{print $4}' | cut -d/ -f1 | head -1)
 	fi
 	[[ -n "$dut_ip" ]] || die "set DUT_IP= (this LPAR address on $IFACE)"
+
+	# Suite-owned traffic: log into the peer and run the clients ourselves.
+	if [[ "${AUTO_PEER_IPERF:-0}" = 1 ]]; then
+		log "AUTO_PEER_IPERF=1 — driving inbound traffic from $PEER_SSH"
+		peer_ssh_ready || die "AUTO_PEER_IPERF=1 but the peer is not reachable/usable (see warnings)"
+		DUT_IP="$dut_ip"
+		RESTART_IPERF="${RESTART_IPERF:-1}" start_iperf_servers
+		start_peer_iperf || die "AUTO_PEER_IPERF: could not start peer iperf"
+		ethtool_rx "$MQ_PROOF_RX" 2>/dev/null || ethtool_rx 4 || true
+		sleep 1
+		log "pre-gate geometry: RX=$(current_rx) (want $MQ_PROOF_RX)"
+		tries=0
+		until prove_bulk_inbound_rx "gate-bulk-peer" "$RX_SAMPLE_SECS" "$MIN_RX_DELTA"; do
+			tries=$((tries + 1))
+			if [[ $tries -ge 6 ]]; then
+				diagnose_inbound_fail
+				die "AUTO_PEER_IPERF: no inbound RX from $PEER_SSH after $tries tries"
+			fi
+			log "WAITING: peer clients not flowing yet (try $tries)"
+			sleep 2
+		done
+		prove_mq_rx_under_load "gate-mq-rx-peer"
+		return 0
+	fi
 
 	if [[ "${EXTERNAL_IPERF:-0}" = 1 ]]; then
 		log "EXTERNAL_IPERF=1 — skip iperf start/stop/prompt; proving existing inbound RX"

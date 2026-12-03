@@ -160,6 +160,10 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
     T30_SECS / T30_PING_BURST  t30 netpoll resize window / flood size
     T31_SECS / T31_SMALL_MSS   t31 iperf duration / MSS probe (536)
     T32_ROUNDS / T32_PROB      t32 down/-L race rounds (5) / failslab % (60)
+    AUTO_PEER_IPERF=1         suite starts/stops peer iperf (no manual lp7 login)
+    PEER_SSH / PEER_SSH_KEY   peer login target (root@$PEER) and key
+    PEER_IPERF_PARALLEL       clients per port on the peer (4)
+    PEER_IPERF_TIME           peer client duration (0 = until stopped)
     T29_PEER_JUMBO=1     t29 DF ping at T29_MTU must work
 
   run_rx_1_all only:
