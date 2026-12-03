@@ -135,7 +135,12 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
                          Default: /lib/modules/$(uname -r)/source or
                          build, then ../linux, /usr/src/linux, ...; the
                          suite says at start whether t24 will run
-    IBMVETH_KO=/path     .ko or build dir (prefer lab.conf)
+    IBMVETH_KO=/path     .ko or build dir — insmod that file; srcversion
+                         must match the loaded module (prefer lab.conf)
+    IBMVETH_KO=modprobe  "installed"|"builtin"|empty too: use the module in
+                         /lib/modules for this kernel. Put it in lab.conf as
+                         the LPAR default; IBMVETH_KO=<path> on the sudo line
+                         overrides it for one run.
     LAB_FULL=1           Also run root test-veth-mq.sh from lab-smoke
 
   Fine-grained SKIP_* (MQ): SKIP_LAB SKIP_SMOKE SKIP_T13 SKIP_STATS

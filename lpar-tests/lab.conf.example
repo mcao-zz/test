@@ -13,7 +13,15 @@
 IFACE=env9
 PEER=192.168.1.153
 DUT_IP=192.168.1.133
-IBMVETH_KO=/home/ming/ibmveth-build
+# Module under test: the suite reloads it before every suite run, so this is
+# the knob that decides *what* is being tested.
+#   modprobe | installed   the module installed in /lib/modules for this kernel
+#                          (what install-ibmveth-module.sh + modprobe leave)
+#   /path/to/ibmveth.ko    insmod that file, or the build dir containing it
+# The command line wins over this file, for one run on a different module:
+#   sudo IBMVETH_KO=/data/wt-104/drivers/net/ethernet/ibm/ibmveth.ko ./run_mq_all.sh
+#   sudo IBMVETH_KO=modprobe ./run_mq_all.sh     # ignore a profile's .ko path
+IBMVETH_KO=modprobe
 EXTERNAL_IPERF=1
 
 # T14 under load: allow brief rx_no_buffer spikes during ethtool -L scale-up
@@ -62,7 +70,7 @@ IPERF_TIME=0
 # IFACE=net0
 # PEER=10.48.36.153
 # DUT_IP=10.48.36.133
-# IBMVETH_KO=/home/ming/ibmveth-build
+# IBMVETH_KO=modprobe
 # EXTERNAL_IPERF=1
 # IPERF_PORT_FIRST=5201
 # IPERF_PORT_LAST=5204

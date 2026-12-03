@@ -80,11 +80,32 @@ Variables: `IFACE`, `PEER`, `DUT_IP`, `IBMVETH_KO`, `EXTERNAL_IPERF`,
 `IPERF_AUTO_INSTALL=1` (optional — **DUT only**: `dnf`/`yum`/`apt`/`zypper`
 install **iperf3** when missing; peer still needs iperf3 installed by hand).
 
+**`IBMVETH_KO` — the module under test.** Keep it in the profile so an LPAR
+states what it tests, and override it per run when the answer changes:
+
+```bash
+IBMVETH_KO=modprobe          # installed module in /lib/modules (also: installed,
+                             # builtin, auto, or empty) — the lab default
+IBMVETH_KO=/path/to/ibmveth.ko   # insmod that file; or a build dir containing it
+
+# profile says modprobe, one run needs a tree build:
+sudo IBMVETH_KO=/data/wt-104/drivers/net/ethernet/ibm/ibmveth.ko \
+     LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./run_mq_all.sh
+# profile points at a stale .ko, this run should use the installed one:
+sudo IBMVETH_KO=modprobe LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./run_mq_all.sh
+```
+
+`preflight.sh` now checks the module once per run: installed `.ko` exists for
+`$(uname -r)`, or `IBMVETH_KO` resolves, `modinfo srcversion` is readable, and
+the loaded srcversion matches (the suites `insmod` it, so a mismatch fails the
+first test).
+
 Details: **`lpar-tests/SUITE-HELP.txt`** and **`lpar-tests/README.md`**.
 
-**Do not** pass `IFACE=` / `PEER=` / `DUT_IP=` / `IBMVETH_KO=` on the command
-line when `lab.conf` is set — those env vars win over the file and are easy
-to get wrong. Override only for a deliberate one-off (e.g. a throwaway peer).
+**Do not** pass `IFACE=` / `PEER=` / `DUT_IP=` on the command line when
+`lab.conf` is set — those env vars win over the file and are easy to get wrong.
+`IBMVETH_KO=` **is** the exception: overriding it on the `sudo` line is the
+supported way to test one build without editing the profile.
 One-shot flags such as `EXTERNAL_IPERF=1`, `T14_CYCLE=full`, `SKIP_HEAVY=1`,
 `SKIP_PARALLEL=1` are fine on the `sudo` line.
 

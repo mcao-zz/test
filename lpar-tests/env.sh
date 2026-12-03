@@ -57,6 +57,10 @@ _load_lab_conf
 # Repo root (parent of lpar-tests/) — lab monoliths live here
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
+# ibmveth module helpers (insmod vs modprobe, IBMVETH_KO=modprobe keyword).
+# shellcheck source=../ibmveth-ko-load.sh
+. "$ROOT/ibmveth-ko-load.sh"
+
 mkdir -p "$LOGDIR"
 
 # Color when stdout is a TTY (NO_COLOR=1 disables).
@@ -572,10 +576,15 @@ assert_buffer_pools_down() {
 	ok "$label: buffer_pools geometry kept while down"
 }
 
-# When IBMVETH_KO is set, loaded module must match that .ko (modprobe often lies).
+# When IBMVETH_KO is a file/dir, loaded module must match that .ko (modprobe
+# often lies). IBMVETH_KO=modprobe (or empty) means "installed module": the
+# suite cannot compare against anything, so there is nothing to assert.
 assert_ibmveth_ko_loaded() {
 	local ko build loaded
 	[[ -n "${IBMVETH_KO:-}" ]] || return 0
+	# shellcheck source=../ibmveth-ko-load.sh
+	. "$ROOT/ibmveth-ko-load.sh"
+	ibmveth_ko_is_modprobe && return 0
 	ko=$(resolve_ibmveth_ko) || die "IBMVETH_KO set but not resolvable: $IBMVETH_KO"
 	build=$(modinfo -F srcversion "$ko" 2>/dev/null || true)
 	loaded=$(cat /sys/module/ibmveth/srcversion 2>/dev/null || true)
@@ -752,10 +761,14 @@ log_adapter_devinfo() {
 		log "  vermagic:   ${magic:-?}"
 	fi
 	if [[ -n "${IBMVETH_KO:-}" ]]; then
-		ko=$(resolve_ibmveth_ko 2>/dev/null) || ko=$IBMVETH_KO
-		build_sv=$(modinfo -F srcversion "$ko" 2>/dev/null || true)
-		log "  IBMVETH_KO: $ko"
-		log "              .ko srcversion=${build_sv:-?}  (must match loaded)"
+		if ibmveth_ko_is_modprobe; then
+			log "  IBMVETH_KO: ${IBMVETH_KO:-unset} -> installed module via modprobe"
+		else
+			ko=$(resolve_ibmveth_ko 2>/dev/null) || ko=$IBMVETH_KO
+			build_sv=$(modinfo -F srcversion "$ko" 2>/dev/null || true)
+			log "  IBMVETH_KO: $ko"
+			log "              .ko srcversion=${build_sv:-?}  (must match loaded)"
+		fi
 	fi
 	if [[ -d "/sys/class/net/$IFACE" ]]; then
 		log "  ethtool -i:"
@@ -780,6 +793,45 @@ log_adapter_devinfo() {
 # the number of failed checks so callers can report every adapter before
 # stopping. Brings IFACE up if it is down. EXPECT_KERNEL=<substring of
 # uname -r> also checks the running kernel (e.g. 9cd8827b0107).
+# Module-level preflight (once per run, not per adapter): which ibmveth the
+# suite will load, and whether that is actually possible on this LPAR.
+#
+#   IBMVETH_KO=<file|dir>   insmod that .ko (srcversion must match loaded)
+#   IBMVETH_KO=modprobe     installed module for $(uname -r)  (also: unset)
+preflight_module() {
+	local bad=0 ko build loaded vermagic
+	_pfm_fail() { log "${_C_RED}PREFLIGHT FAIL${_C_RST} module: $*"; bad=$((bad + 1)); }
+
+	log "--- preflight ibmveth module (IBMVETH_KO=${IBMVETH_KO:-<unset: modprobe>}) ---"
+	if ibmveth_ko_is_modprobe; then
+		ko=$(modinfo -F filename ibmveth 2>/dev/null || true)
+		if [[ -n "$ko" && -f "$ko" ]]; then
+			ok "module: installed $ko (modprobe)"
+		else
+			_pfm_fail "no installed ibmveth.ko for $(uname -r); set IBMVETH_KO=/path/to/ibmveth.ko"
+		fi
+		return "$bad"
+	fi
+
+	if ! ko=$(resolve_ibmveth_ko); then
+		_pfm_fail "IBMVETH_KO=$IBMVETH_KO does not resolve to an ibmveth.ko (file or dir)"
+		return "$bad"
+	fi
+	ok "module: IBMVETH_KO -> $ko"
+
+	build=$(modinfo -F srcversion "$ko" 2>/dev/null || true)
+	loaded=$(cat /sys/module/ibmveth/srcversion 2>/dev/null || true)
+	vermagic=$(modinfo -F vermagic "$ko" 2>/dev/null || true)
+	if [[ -z "$build" ]]; then
+		_pfm_fail "$ko: modinfo srcversion empty (vermagic '${vermagic:-?}' vs running $(uname -r))"
+	elif [[ -n "$loaded" && "$build" != "$loaded" ]]; then
+		_pfm_fail "loaded srcversion $loaded != $ko ($build); the suite reloads via insmod, so this would fail on the first test"
+	else
+		ok "module: srcversion $build (loaded ${loaded:-not loaded yet})"
+	fi
+	return "$bad"
+}
+
 preflight_adapter() {
 	local mode=$1 bad=0 drv maxr cur tx irqs addr ip
 	_pf_fail() { log "${_C_RED}PREFLIGHT FAIL${_C_RST} $IFACE: $*"; bad=$((bad + 1)); }

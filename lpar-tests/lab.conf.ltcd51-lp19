@@ -10,6 +10,18 @@
 # iperf3 clients on the peer are started by the suite over mgmt ssh
 # (AUTO_PEER_IPERF=1, PEER_SSH=root@10.48.34.150, data path unchanged).
 # Validate a copied profile with: sudo LAB_CONF=... ./preflight.sh
+#
+# --- module under test (IBMVETH_KO) ---
+#   modprobe | installed   use the module installed in /lib/modules for this
+#                          kernel (what install-ibmveth-module.sh + modprobe do)
+#   /path/to/ibmveth.ko    insmod exactly that file (also accepts the build
+#                          directory); srcversion must match the loaded module
+# The command line always wins over this file (env.sh only applies lab.conf
+# values that are not already set), so one run can use a different module:
+#   sudo IBMVETH_KO=/data/wt-104/drivers/net/ethernet/ibm/ibmveth.ko \
+#       LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./run_mq_all.sh
+# This LPAR installs the built module into /lib/modules, hence modprobe:
+IBMVETH_KO=modprobe
 
 
 # --- profile: mq (env9 private L2) ---
