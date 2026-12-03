@@ -10,7 +10,7 @@
 # and no module reload (the MQ suite already loaded it with dyndbg).
 #
 #   sudo ./run_all.sh
-#   sudo ./run_all.sh LEGACY="net0=10.48.36.153" KERNEL_SRC=/root/ming/linux
+#   sudo ./run_all.sh LEGACY="net0=10.48.36.153" KERNEL_SRC=/data/ming/linux
 #   sudo ./run_all.sh SKIP_MQ=1 LEGACY="net0=10.48.36.153"   legacy only
 #
 # Other KEY=VAL arguments are exported to both suites; --external-iperf

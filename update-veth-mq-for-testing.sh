@@ -4,7 +4,7 @@
 set -e
 
 # Default kernel tree location (can be overridden with KERNEL_TREE env var)
-KERNEL_TREE="${KERNEL_TREE:-/root/ming/net-next}"
+KERNEL_TREE="${KERNEL_TREE:-/data/net-next}"
 
 # Available branches
 BRANCHES=(
