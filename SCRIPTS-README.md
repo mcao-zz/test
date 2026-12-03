@@ -42,6 +42,11 @@ KERNEL_TREE=/home/ming/linux ./update-veth-mq-git-simple.sh veth-mq-s2
 ./install-ibmveth-module.sh --source /data/net-next
 ```
 
+`install-ibmveth-module.sh` copies a **built** module, so its auto-detect
+prefers a candidate that already contains `drivers/net/ethernet/ibm/ibmveth.ko`
+(an `O=` build dir such as `/data/kbuild-out` qualifies even without sources).
+With no built module anywhere it prints every candidate that has one.
+
 ## Module-only build
 
 ```bash

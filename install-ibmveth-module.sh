@@ -38,29 +38,36 @@ done
 # Timestamp for backup
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
+# Resolve the source tree *before* reporting it. This helper installs an already
+# built module, so a tree that contains ibmveth.ko wins over a source-only tree
+# (an O= build dir such as /data/kbuild-out has the .ko but no Makefile, which
+# is perfectly fine here). An explicit --source/SOURCE_TREE is used as given.
+if [ -z "$SOURCE_TREE" ]; then
+    SOURCE_TREE=$(kernel_trees_with_ko | head -1)
+    if [ -z "$SOURCE_TREE" ]; then
+        SOURCE_TREE=$(find_kernel_tree) || { kernel_tree_die; exit 1; }
+        echo "WARNING: $SOURCE_TREE has no built ibmveth.ko yet" >&2
+    else
+        n=$(kernel_trees_with_ko | wc -l)
+        [ "$n" -gt 1 ] && echo "note: $n trees have a built ibmveth.ko; using $SOURCE_TREE (--source to pick another)" >&2
+    fi
+fi
+
 echo "=== IBM veth Module Installation ==="
 echo "Source tree: $SOURCE_TREE"
 echo "Module directory: $MODULE_DIR"
 echo ""
 
-# Check the source tree (auto-detect when neither --source nor SOURCE_TREE was given)
-if [ -z "$SOURCE_TREE" ]; then
-    SOURCE_TREE=$(find_kernel_tree) || { kernel_tree_die; exit 1; }
-elif ! kernel_tree_valid "$SOURCE_TREE"; then
-    echo "Error: '$SOURCE_TREE' has no Makefile or no drivers/net/ethernet/ibm/ibmveth.c"
-    kernel_tree_die
-    exit 1
-fi
-
 # Check if built module exists in source tree
 SOURCE_MODULE="$SOURCE_TREE/drivers/net/ethernet/ibm/ibmveth.ko"
 if [ ! -f "$SOURCE_MODULE" ]; then
     echo "Error: Built module not found: $SOURCE_MODULE"
-    echo "Run 'make M=drivers/net/ethernet/ibm' in the source tree first"
+    echo "Run 'make M=drivers/net/ethernet/ibm modules' in the source tree first,"
+    echo "or point --source at a tree/build dir that already has ibmveth.ko."
     others=$(kernel_trees_with_ko || true)
     if [ -n "$others" ]; then
         echo ""
-        echo "These trees already have a built ibmveth.ko — pick one with --source:"
+        echo "Seen with a built ibmveth.ko:"
         printf '  %s\n' $others
     fi
     exit 1
