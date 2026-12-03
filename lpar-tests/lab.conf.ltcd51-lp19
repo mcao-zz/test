@@ -11,6 +11,23 @@
 # (AUTO_PEER_IPERF=1, PEER_SSH=root@10.48.34.150, data path unchanged).
 # Validate a copied profile with: sudo LAB_CONF=... ./preflight.sh
 #
+# --- mgmt path on this LPAR (measured 2026-12-02, HMC ltcd51) ---
+#   net0  legacy veth trunk adapter, slot C2, rides VIOS1 SVEA ent2 -> SEA ent4
+#         -> real adapter ent0 "PCIe2 2-Port 10GbE Base-T" P0-C4-C0, SEA pvid=1
+#         (untagged VLAN 1, no tagged VLANs on the SEA). This one flat segment
+#         carries 10.48.32.0/22 and 9.40.19x.x - that is the lab mgmt LAN.
+#   env3..env6  vNIC DEDICATED SR-IOV VFs on VIOS2 25GbE SFP28 adapters
+#         (env3 = vnicserver2, backing ent7, P0-C3-C0-T1-S48), port_vlan_id=0.
+#         Untagged on a DIFFERENT physical fabric: 0 ARP frames in 60 s while
+#         net0 saw 40, and its only traffic is IPv6 RAs. These are the ibmvnic
+#         test NICs, not a mgmt candidate.
+#   => mgmt cannot be moved to env3 without a 25G switch/VLAN change; it is also
+#      not needed: for ibmvnic work mgmt on net0 is already the safe side, and
+#      for ibmveth reloads use FORCE_RELOAD=1 (measured: net0 gone 3.8 s, same
+#      IP back via PHYP re-probe + NM). If a permanent non-ibmveth mgmt NIC is
+#      ever wanted, create a SHARED-mode vNIC backed by the same trunk (vios1
+#      ent2, port_vlan_id=0) so it lands on untagged VLAN 1 like net0.
+#
 # --- module under test (IBMVETH_KO) ---
 #   modprobe | installed   use the module installed in /lib/modules for this
 #                          kernel (what install-ibmveth-module.sh + modprobe do)
