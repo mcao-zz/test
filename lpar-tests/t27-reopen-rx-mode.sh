@@ -103,7 +103,7 @@ reopen_errors() {
 rx_L_and_check() {
 	local n=$1 label=$2 f errs mk
 	shift 2
-	mk=$(dmesg | wc -l)
+	mk=$(dmesg_mark)
 	ethtool_rx "$n" || die "$label: ethtool -L rx $n failed"
 	sleep 2
 	dmesg_since "$mk" "$LOGDIR/t27-$label-dmesg.txt"
@@ -184,7 +184,7 @@ else
 	sub_irq_counts >"$LOGDIR/t27-sub-before.txt"
 	rx_before=$(current_rx)
 	irqs_before=$(count_iface_irqs)
-	mk=$(dmesg | wc -l)
+	mk=$(dmesg_mark)
 	ethtool -L "$IFACE" tx "$tx_new" || die "ethtool -L tx $tx_new failed"
 	sleep 1
 	dmesg_since "$mk" "$LOGDIR/t27-tx-dmesg.txt"

@@ -732,21 +732,16 @@ clamp_rx_list() {
 }
 
 save_dmesg_mark() {
-	DMESG_MARK=$(dmesg | wc -l)
+	DMESG_MARK=$(dmesg_mark)
 	echo "$DMESG_MARK" > "$LOGDIR/dmesg.mark"
 }
 
 dmesg_delta() {
 	local out=${1:-$LOGDIR/dmesg-delta.txt}
-	local cur mark delta
+	local cur mark
 	mark=$(cat "$LOGDIR/dmesg.mark" 2>/dev/null || echo 0)
-	cur=$(dmesg | wc -l)
-	delta=$((cur - mark))
-	if [[ "$delta" -gt 0 ]]; then
-		dmesg | tail -n "$delta" > "$out"
-	else
-		: > "$out"
-	fi
+	dmesg_since "$mark" "$out"
+	cur=$(dmesg_mark)
 	echo "$cur" > "$LOGDIR/dmesg.mark"
 }
 
@@ -958,9 +953,28 @@ note_kernel_src() {
 }
 
 # Per-step dmesg capture that leaves the test-wide mark alone:
-#   mk=$(dmesg | wc -l); ...; dmesg_since "$mk" "$out"
+#   mk=$(dmesg_mark); ...; dmesg_since "$mk" "$out"
+#
+# The mark is a *timestamp*, not a line count. Under dyndbg ibmveth writes
+# enough to wrap the ~16k-line ring within a second or two; with a line-count
+# mark `dmesg | wc -l` is identical before and after, so the delta reads empty
+# and a test concludes "the driver did nothing" when it did (T27 false FAIL).
+# Monotonic seconds never go backwards, so wrapping is harmless.
+dmesg_mark() {
+	dmesg | awk '
+		{ if (match($0, /^\[ *[0-9]+\.[0-9]+\]/)) {
+			t = substr($0, RSTART, RLENGTH); gsub(/[^0-9.]/, "", t); last = t + 0 } }
+		END { printf "%.6f\n", last + 0 }'
+}
+
+# New dmesg lines since a dmesg_mark(). Continuation lines (oops / backtrace
+# bodies, which carry no timestamp of their own) are kept with their parent.
 dmesg_since() {
-	dmesg | tail -n +"$(( $1 + 1 ))" >"$2"
+	local mark=${1:-0} out=${2:?dmesg_since needs an output file}
+	dmesg | awk -v m="$mark" '
+		{ if (match($0, /^\[ *[0-9]+\.[0-9]+\]/)) {
+			t = substr($0, RSTART, RLENGTH); gsub(/[^0-9.]/, "", t); keep = (t + 0 > m + 0) }
+		  if (keep) print }' >"$out"
 }
 
 # A driver or ethtool function in a stack trace (dyndbg ibmveth lines
@@ -1327,10 +1341,8 @@ health_check_after() {
 	# --- dmesg: kmemleak reports, RCU stalls / hung tasks, ibmveth WARN
 	#     (since mark; do not advance) ---
 	mark=$(cat "$LOGDIR/dmesg.mark" 2>/dev/null || echo 0)
-	cur=$(dmesg | wc -l)
-	delta=$((cur - mark))
-	if [[ "$delta" -gt 0 ]]; then
-		dmesg | tail -n "$delta" >"$LOGDIR/dmesg-health.txt"
+	dmesg_since "$mark" "$LOGDIR/dmesg-health.txt"
+	if [[ -s "$LOGDIR/dmesg-health.txt" ]]; then
 		leak_count=$(grep -ciE 'unreferenced object|suspected memory leak' "$LOGDIR/dmesg-health.txt" || true)
 		stall_count=$(grep -ciE "$STALL_RE" "$LOGDIR/dmesg-health.txt" || true)
 		warn_count=$(grep -ciE 'ibmveth.*(WARN|WARNING)|WARNING:.*ibmveth|WARN_ON' "$LOGDIR/dmesg-health.txt" || true)
