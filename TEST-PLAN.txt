@@ -519,11 +519,18 @@ T31 — RX large-send / checksum header validation, small-MSS GSO
   Script: lpar-tests/t31-gso-headers.sh
 
 T32 — open-fail unwind and ifdown racing an RX -L reopen
-  Part A (always): races ip link down against an in-flight -L reopen, N rounds.
+  Part A (sensitive, always): races ip link down against an in-flight -L reopen.
+  Part A2 (soak): plain down/up churn; same window, weaker trigger.
   Part B: failslab+stack filter forces ibmveth_open() failures, then requires a
   clean open, no leaked IRQs and flat error counters (needs
   CONFIG_FAULT_INJECTION; SKIP otherwise).
-  Known finding on 7.4.0-rc4: ~1-2 in 10 races leave the device UP with the
-  right queue/IRQ count but RX dead; only a clean down/up recovers. Reported as
-  FAIL with a per-round dmesg excerpt.
+  Known finding on 7.4.0-rc4, INTERMITTENT: caught 1/10 and 2/10 in part A and
+  5/15 once in a plain down/up loop, but 30 rounds ran clean afterwards. When it
+  fires the device is UP with the requested queue count and one IRQ line per
+  queue, ping is dead, there is no WARN/oops, and replenish_add_buff_success
+  does not move -> the queues were never armed. open() leaves every queue masked
+  and relies on a scheduled first poll to post buffers and unmask; across a
+  close/open that kick can be lost. Only a clean down/up recovers it.
+  Per-round dmesg: $LOGDIR/t32-<tag>-<n>.dmesg. Run T32_ROUNDS=30 (and ideally
+  under traffic) to raise the odds.
   Script: lpar-tests/t32-open-fail-reset.sh
