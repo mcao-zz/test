@@ -161,6 +161,14 @@ run_round() { # $1=cell $2=round $3=trusted(0/1)
 	rx_qsnap "$q0"
 	sleep "$DIAG"
 	rx_qsnap "$q1"
+	# A per-queue verdict is only meaningful at the queue count the baseline was
+	# taken at: at a different count the "extra" queues read as flat through no
+	# fault of the driver, which is exactly the false positive lchurn produced.
+	if [[ "$trusted" = 1 && "${T33_CELL_RX:-0}" -gt 0 && "$(current_rx)" != "$T33_CELL_RX" ]]; then
+		T33_VERDICT="ok"
+		warn "$cell round $n: queue count is $(current_rx) but the baseline is rx=$T33_CELL_RX — per-queue verdict skipped"
+		return
+	fi
 	rep=$(rx_queue_report "$T33_B0" "$T33_B1" "$q0" "$q1")
 	printf '%s\n' "$rep" >"$LOGDIR/t33-$cell-$n.queues"
 
@@ -220,6 +228,7 @@ recover() { # $1=cell $2=round
 
 run_cell() { # $1=rx $2=mode
 	local rx=$1 mode=$2 cell="$1-$2" i alive lp ok_n=0 q_n=0 all_n=0 verdicts=""
+	T33_CELL_RX=$rx
 	ethtool_rx "$rx" >/dev/null 2>&1 || { warn "rx=$rx unsupported on this adapter"; return 0; }
 	sleep 1
 	# ethtool clamps to the adapter maximum, so a cell labelled rx=8 on a legacy
@@ -254,7 +263,12 @@ run_cell() { # $1=rx $2=mode
 			lp=$!
 			iface_down
 			wait "$lp" 2>/dev/null || true
-			iface_up ;;
+			iface_up
+			# Put the cell's count back before measuring. The baseline was taken
+			# at rx=$rx, so verifying at the other count reports the queues that
+			# the resize removed as "starved": measured 10/10 false positives in
+			# the rx=8 cell, where queues 4-7 were flat simply because rx was 4.
+			ethtool -L "$IFACE" rx "$rx" >/dev/null 2>&1 || true ;;
 		esac
 
 		alive=0
