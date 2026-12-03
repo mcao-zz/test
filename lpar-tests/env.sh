@@ -1568,6 +1568,9 @@ tty_read() {
 : "${PEER_IPERF3:=iperf3}"
 : "${PEER_IPERF_PARALLEL:=4}"
 : "${PEER_IPERF_TIME:=0}"          # 0 = run until stopped
+: "${PEER_IPERF_UDP:=0}"           # 1 = UDP (-u -b 0): no TCP state to recover
+                                   #     after a link flap, so rx liveness
+                                   #     measures the NIC and not RTO backoff
 PEER_IPERF_PID=""
 
 peer_ssh() {
@@ -1610,7 +1613,9 @@ start_peer_iperf() {
 	[[ -n "$ip" ]] || { warn "start_peer_iperf: no DUT address on $IFACE (set DUT_IP)"; return 1; }
 
 	for p in $ports; do
-		cmd+="$PEER_IPERF3 -c $ip -t $PEER_IPERF_TIME -P $PEER_IPERF_PARALLEL -p $p >/dev/null 2>&1 & "
+		local udp=""
+		[[ "${PEER_IPERF_UDP:-0}" = 1 ]] && udp="-u -b 0"
+		cmd+="$PEER_IPERF3 -c $ip -t $PEER_IPERF_TIME -P $PEER_IPERF_PARALLEL $udp -p $p >/dev/null 2>&1 & "
 	done
 	cmd+="wait"
 	stop_peer_iperf

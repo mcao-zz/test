@@ -52,7 +52,9 @@ T32_SERVERS=0
 if [[ "${AUTO_PEER_IPERF:-0}" = 1 ]] && peer_ssh_ready; then
 	# Peer clients need a listener on this side, exactly like the heavy gate.
 	RESTART_IPERF=1 start_iperf_servers >/dev/null 2>&1 && T32_SERVERS=1
-	if start_peer_iperf; then
+	# UDP on purpose: TCP streams need RTO backoff to resume after the link
+	# flap, which reads as "no frames" and fakes a dead round.
+	if PEER_IPERF_UDP=1 start_peer_iperf; then
 		T32_TRAFFIC=1
 		log "inbound peer traffic running for the duration of t32"
 	fi
@@ -93,11 +95,15 @@ t32_diag_round() { # $1=tag $2=round
 
 	rb0=$(stat_val replenish_add_buff_success); rb0=${rb0:-0}
 	cyc0=$(stat_val replenish_task_cycles); cyc0=${cyc0:-0}
+	iv0=$(stat_val rx_invalid_buffer); iv0=${iv0:-0}
+	nb0=$(stat_val rx_no_buffer); nb0=${nb0:-0}
 	rx0=$(sum_rx_packets); rx0=${rx0:-0}
 	t32_irq_snap >"$LOGDIR/t32-$tag-$n.irq0"
 	sleep "$T32_DIAG_SECS"
 	rb1=$(stat_val replenish_add_buff_success); rb1=${rb1:-0}
 	cyc1=$(stat_val replenish_task_cycles); cyc1=${cyc1:-0}
+	iv1=$(stat_val rx_invalid_buffer); iv1=${iv1:-0}
+	nb1=$(stat_val rx_no_buffer); nb1=${nb1:-0}
 	rx1=$(sum_rx_packets); rx1=${rx1:-0}
 	t32_irq_snap >"$LOGDIR/t32-$tag-$n.irq1"
 
@@ -110,6 +116,8 @@ t32_diag_round() { # $1=tag $2=round
 		verdict="no traffic offered — raw deltas only (rerun with AUTO_PEER_IPERF=1 for a mask-vs-poll verdict)"
 	elif [[ $((sum1 - sum0)) -eq 0 && $((rb1 - rb0)) -eq 0 && $((cyc1 - cyc0)) -eq 0 ]]; then
 		verdict="PHYP masked / no poll ran: irq +0, replenish +0, poll cycles +0"
+	elif [[ $((iv1 - iv0)) -gt 0 && $((rx1 - rx0)) -eq 0 ]]; then
+		verdict="poll spinning on invalid buffers: rx_invalid_buffer +$((iv1 - iv0)), buffers posted +$((rb1 - rb0)), irq +$((sum1 - sum0))"
 	elif [[ $((sum1 - sum0)) -eq 0 && $((rb1 - rb0)) -gt 0 ]]; then
 		verdict="armed but PHYP masked: buffers posted +$((rb1 - rb0)) yet irq +0"
 	elif [[ $((sum1 - sum0)) -gt 0 && $((rx1 - rx0)) -eq 0 ]]; then
@@ -121,6 +129,7 @@ t32_diag_round() { # $1=tag $2=round
 	fi
 	warn "$tag $n: $verdict"
 	log "  rx_pkts +$((rx1 - rx0))  irq_calls +$((sum1 - sum0))  replenish_add +$((rb1 - rb0))  poll_cycles +$((cyc1 - cyc0))"
+	log "  rx_invalid_buffer +$((iv1 - iv0))  rx_no_buffer +$((nb1 - nb0))"
 	log "  link=$(ip -br link show "$IFACE" | awk '{print $2}') irqs=$(count_iface_irqs) rx=$(current_rx)"
 	# Which queues are stuck fires vs moving?
 	if [[ "${T32_TRAFFIC:-0}" = 1 ]]; then
@@ -212,7 +221,10 @@ done
 if [[ "$churn_fail" -eq 0 ]]; then
 	ok "part A2: $T32_CHURN_ROUNDS plain down/up rounds, all healed"
 else
-	die "part A2: $churn_fail/$T32_CHURN_ROUNDS plain down/up rounds came up with RX dead (part A: $race_fail/$T32_ROUNDS); a later clean down/up recovered each time — see $LOGDIR/t32-churn-*.dmesg"
+	warn "part A2: $churn_fail/$T32_CHURN_ROUNDS plain down/up rounds came up with RX dead"
+fi
+if (( race_fail + churn_fail > 0 )); then
+	die "T32 FAIL: part A $race_fail/$T32_ROUNDS, part A2 $churn_fail/$T32_CHURN_ROUNDS dead rounds (each recovered only after a clean down/up) — per-round evidence in $LOGDIR/t32-*"
 fi
 
 # ---------------------------------------------------------------- part B ----
