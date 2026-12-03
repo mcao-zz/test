@@ -3,8 +3,13 @@
 
 set -e
 
-# Default kernel tree location (can be overridden with KERNEL_TREE env var)
-KERNEL_TREE="${KERNEL_TREE:-/data/net-next}"
+# Shared tree resolver — another LPAR may keep its tree elsewhere, or nowhere.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$SCRIPT_DIR/kernel-tree.sh"
+
+# Kernel tree: taken from --tree / KERNEL_TREE / KERNEL_SRC, else auto-detected
+# below (see kernel-tree.sh for the probe list). No hardcoded default path.
+KERNEL_TREE="${KERNEL_TREE:-${KERNEL_SRC:-}}"
 
 # Available branches
 BRANCHES=(
@@ -61,14 +66,20 @@ else
 fi
 
 # Verify kernel tree exists
-if [ ! -d "$KERNEL_TREE" ]; then
-    echo "Error: Kernel tree not found at $KERNEL_TREE"
-    echo "Set KERNEL_TREE environment variable or use --tree option"
+if [ -z "$KERNEL_TREE" ]; then
+    KERNEL_TREE=$(find_kernel_tree) || { kernel_tree_die; exit 1; }
+elif ! kernel_tree_valid "$KERNEL_TREE"; then
+    echo "Error: '$KERNEL_TREE' is not a kernel tree (no Makefile or no ibmveth.c)"
+    kernel_tree_die
     exit 1
 fi
 
 echo ""
 echo "=== Kernel tree: $KERNEL_TREE ==="
+if ! kernel_tree_has_mingupstream "$KERNEL_TREE"; then
+    echo "WARNING: no 'mingupstream' git remote in $KERNEL_TREE — 'git fetch mingupstream' will fail."
+    echo "         Add it:  git -C $KERNEL_TREE remote add mingupstream <url>"
+fi
 cd "$KERNEL_TREE"
 
 echo ""

@@ -22,6 +22,26 @@ Two scripts for updating and building `ibmveth` from a GitHub linux tree:
 1. **update-veth-mq-git-simple.sh** — module-only build (fast)
 2. **update-veth-mq-kernel.sh** — full kernel build (slow, reboot)
 
+Both (plus `update-veth-mq-for-testing.sh` and `install-ibmveth-module.sh`)
+resolve the kernel tree through **`kernel-tree.sh`** instead of assuming a path
+or a cwd, so a clone behaves the same on any LPAR. Precedence:
+
+1. `KERNEL_TREE` / `KERNEL_SRC` / `SOURCE_TREE` (authoritative — a set-but-wrong
+   path is an error, never a silent fallback)
+2. `$PWD` (when you already `cd`'d into a tree)
+3. `/lib/modules/$(uname -r)/{build,source}`
+4. lab conventions `/data/net-next`, `/data/wt-*`, `/home/*/linux*`,
+   `/usr/src/kernels/*`, …
+
+A candidate counts only if it has the kernel top `Makefile` **and**
+`drivers/net/ethernet/ibm/ibmveth.c`. If nothing matches, the script prints the
+whole probe list and exits before touching git or the module.
+
+```bash
+KERNEL_TREE=/home/ming/linux ./update-veth-mq-git-simple.sh veth-mq-s2
+./install-ibmveth-module.sh --source /data/net-next
+```
+
 ## Module-only build
 
 ```bash

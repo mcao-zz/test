@@ -3,6 +3,16 @@
 
 set -e
 
+# Kernel tree is resolved, not assumed: works from any cwd and on any LPAR.
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+. "$SCRIPT_DIR/kernel-tree.sh"
+
+KERNEL_TREE=$(find_kernel_tree) || { kernel_tree_die; exit 1; }
+echo "=== Kernel tree: $KERNEL_TREE ==="
+kernel_tree_has_mingupstream "$KERNEL_TREE" ||
+	echo "WARNING: no 'mingupstream' remote here — 'git fetch mingupstream' will fail."
+cd "$KERNEL_TREE"
+
 # Available branches
 BRANCHES=(
     "veth-mq-s1"

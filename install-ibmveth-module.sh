@@ -6,8 +6,10 @@ set -e
 # Get script directory
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Default source tree location
-SOURCE_TREE="${SOURCE_TREE:-/data/net-next}"
+# Source tree: --source / SOURCE_TREE, else auto-detected (see kernel-tree.sh).
+# No hardcoded default: another LPAR may keep its tree at a different path.
+. "$SCRIPT_DIR/kernel-tree.sh"
+SOURCE_TREE="${SOURCE_TREE:-${KERNEL_TREE:-}}"
 
 # Default module installation directory
 MODULE_DIR="${MODULE_DIR:-/lib/modules/$(uname -r)/kernel/drivers/net/ethernet/ibm}"
@@ -41,10 +43,12 @@ echo "Source tree: $SOURCE_TREE"
 echo "Module directory: $MODULE_DIR"
 echo ""
 
-# Check if source tree exists
-if [ ! -d "$SOURCE_TREE" ]; then
-    echo "Error: Source tree not found: $SOURCE_TREE"
-    echo "Use --source option or set SOURCE_TREE environment variable"
+# Check the source tree (auto-detect when neither --source nor SOURCE_TREE was given)
+if [ -z "$SOURCE_TREE" ]; then
+    SOURCE_TREE=$(find_kernel_tree) || { kernel_tree_die; exit 1; }
+elif ! kernel_tree_valid "$SOURCE_TREE"; then
+    echo "Error: '$SOURCE_TREE' has no Makefile or no drivers/net/ethernet/ibm/ibmveth.c"
+    kernel_tree_die
     exit 1
 fi
 
@@ -53,6 +57,12 @@ SOURCE_MODULE="$SOURCE_TREE/drivers/net/ethernet/ibm/ibmveth.ko"
 if [ ! -f "$SOURCE_MODULE" ]; then
     echo "Error: Built module not found: $SOURCE_MODULE"
     echo "Run 'make M=drivers/net/ethernet/ibm' in the source tree first"
+    others=$(kernel_trees_with_ko || true)
+    if [ -n "$others" ]; then
+        echo ""
+        echo "These trees already have a built ibmveth.ko — pick one with --source:"
+        printf '  %s\n' $others
+    fi
     exit 1
 fi
 

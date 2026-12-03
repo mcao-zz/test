@@ -254,7 +254,9 @@ sudo IBMVETH_KO=/home/ming/ibmveth-build \
 | `rx_queue_size.sh` | Aggressive ethtool -L cycle |
 
 Module/kernel helpers (`install-*`, `update-veth-mq-*`, `kernels-set.sh`)
-are LPAR-specific; see `SCRIPTS-README.md` (historical branch names).
+are LPAR-specific in what they *point at*, but not in where they look: the tree
+is resolved by `kernel-tree.sh` (see **Kernel under test** below). Historical
+branch names: `SCRIPTS-README.md`.
 
 Debug helpers: `enable-ibmveth-debug.sh`, `disable-ibmveth-debug.sh`,
 `plug-mq-adapter.sh`.
@@ -311,6 +313,21 @@ See **[SERIES.md](SERIES.md)** (split 2026-11-17). Lab fetch:
 ./update-veth-mq-git-simple.sh ibmveth-net-fixes   # net 0/2
 ./update-veth-mq-git-simple.sh veth-mq-s2          # MQ enable (later)
 ```
+
+**No kernel-tree path is hardcoded.** The update/install helpers source
+`kernel-tree.sh` and resolve the tree themselves (`KERNEL_TREE` /
+`KERNEL_SRC` / `SOURCE_TREE`, then `$PWD`, `/lib/modules/$(uname -r)/build`,
+`/data/net-next`, `/data/wt-*`, `/home/*/linux*`, `/usr/src/kernels/*`); a
+headers-only tree is rejected, and a *set but wrong* path fails instead of
+silently building in some other tree. Override explicitly when needed:
+
+```bash
+KERNEL_TREE=/home/ming/linux ./update-veth-mq-git-simple.sh veth-mq-s2
+./install-ibmveth-module.sh --source /usr/src/kernels/$(uname -r)
+```
+
+A **pure test LPAR** needs no tree at all: ship the built `ibmveth.ko` and set
+`IBMVETH_KO=` (or `lab.conf`) — only **t24** additionally wants `KERNEL_SRC`.
 
 LPAR s1: `sudo ./lpar-tests/run_s1_all.sh` (legacy suite; skip debugfs
 and qstats — same ABI as QEMU s1). Do not run T3 / `run_mq_all` on s1.

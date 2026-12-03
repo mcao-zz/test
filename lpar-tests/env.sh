@@ -880,7 +880,7 @@ find_kernel_src() {
 	for c in ${KERNEL_SRC:+"$KERNEL_SRC"} \
 		"/lib/modules/$(uname -r)/source" "/lib/modules/$(uname -r)/build" \
 		"$(dirname "$ROOT")/linux" /data/net-next /data/wt-* /usr/src/kernels/* \
-		/usr/src/linux /root/linux; do
+		/usr/src/linux /root/linux /data/linux /home/*/linux*; do
 		[[ -f "$c/Documentation/netlink/specs/netdev.yaml" &&
 		   -f "$c/tools/testing/selftests/net/lib/py/ynl.py" ]] || continue
 		readlink -f "$c"
