@@ -211,6 +211,8 @@ if [[ "${SKIP_QUIET:-0}" != 1 ]]; then
 	[[ "${SKIP_T26:-0}" = 1 ]] || run t26-tx-shrink "$DIR/t26-tx-shrink.sh"
 	[[ "${SKIP_T27:-0}" = 1 ]] || run t27-reopen-rx-mode "$DIR/t27-reopen-rx-mode.sh"
 	[[ "${SKIP_T29:-0}" = 1 ]] || run t29-jumbo-mq "$DIR/t29-jumbo-mq.sh"
+	[[ "${SKIP_T32:-0}" = 1 ]] || run t32-open-fail-reset "$DIR/t32-open-fail-reset.sh"
+	[[ "${SKIP_T30:-0}" = 1 ]] || run t30-netpoll-rx "$DIR/t30-netpoll-rx.sh"
 	[[ "${SKIP_HCALL:-0}" = 1 ]] || run t16-hcall "$DIR/t16-hcall-deltas.sh"
 	# T23 before T20: both reload; T23 checks probe Current RX while still down.
 	[[ "${SKIP_T23:-0}" = 1 ]] || run t23-probe-real bash "$DIR/t23-probe-real-rx.sh"
@@ -284,6 +286,7 @@ if [[ "${SKIP_HEAVY:-0}" != 1 ]]; then
 
 	[[ "${SKIP_T28:-0}" = 1 ]] || \
 		run t28-mem-pressure "$DIR/t28-mem-pressure-rx.sh"
+		[[ "${SKIP_T31:-0}" = 1 ]] || run t31-gso-headers "$DIR/t31-gso-headers.sh"
 	[[ "${SKIP_MQ_PROOF:-0}" = 1 ]] || \
 		run mq-rx-post-t28 "$DIR/t-mq-rx-under-load.sh" post-t28
 

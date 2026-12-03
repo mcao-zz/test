@@ -140,7 +140,8 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
 
   Fine-grained SKIP_* (MQ): SKIP_LAB SKIP_SMOKE SKIP_T13 SKIP_STATS
     SKIP_T24 SKIP_T22 SKIP_T10 SKIP_T11 SKIP_T25 SKIP_STASH SKIP_T17
-    SKIP_CHANNELS SKIP_T26 SKIP_T27 SKIP_T29 SKIP_HCALL SKIP_T23 SKIP_T20
+    SKIP_CHANNELS SKIP_T26 SKIP_T27 SKIP_T29 SKIP_T30 SKIP_T31 SKIP_T32
+    SKIP_HCALL SKIP_T23 SKIP_T20
     SKIP_CLOSE_SQ SKIP_L_CYCLE SKIP_CLOSE_MQ SKIP_T28 SKIP_L_IPERF
     (SKIP_HCALL skips T16: v6 scale-up replenish/geometry — no hcall_* on -S)
     (SKIP_T25 skips mq_fallback ABI check — auto-detects MQ vs non-MQ FW)
@@ -156,6 +157,9 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
                          until ifdown/up — WARN)
     T28_MODE=stress      t28 via stress-ng instead of failslab
     T29_MTU=9000         t29 jumbo MTU
+    T30_SECS / T30_PING_BURST  t30 netpoll resize window / flood size
+    T31_SECS / T31_SMALL_MSS   t31 iperf duration / MSS probe (536)
+    T32_ROUNDS / T32_PROB      t32 down/-L race rounds (5) / failslab % (60)
     T29_PEER_JUMBO=1     t29 DF ping at T29_MTU must work
 
   run_rx_1_all only:

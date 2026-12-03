@@ -1,5 +1,6 @@
 #!/bin/bash
-# T8 / T17 — ethtool -L while down: stash only, apply on open (P13)
+# T8 — ethtool -L while down: stash only, apply on open (P13)
+# (T17 is a separate script: t17-down-no-live-irqs.sh)
 set -euo pipefail
 DIR=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=env.sh
@@ -11,7 +12,7 @@ need_root
 need_peer
 save_dmesg_mark
 
-log "=== T8/T17 down-state RX stash → $STASH_RX on $IFACE ==="
+log "=== T8 down-state RX stash → $STASH_RX on $IFACE ==="
 
 iface_up
 ethtool_rx "$(max_rx)" || true

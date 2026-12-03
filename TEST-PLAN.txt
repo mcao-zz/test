@@ -13,6 +13,44 @@ Repo: git@github.com:mcao-zz/test.git  branch veth-mq-tests
 Lab monoliths: verify-mq-adapter.sh, test-veth-mq.sh, rx_queue_size.sh
 Auto harness: lpar-tests/*.sh  (preferred place for new automated tests)
 
+Test-to-script index (source of truth: lpar-tests/t<N>-*.sh)
+--------------------------------------------------------------------
+  T1    —  (not automated)
+  T2    —  (not automated)
+  T3    —  (not automated)
+  T4    —  (not automated)
+  T5    —  (not automated)
+  T6    —  (not automated)
+  T7    —  (not automated)
+  T8    lpar-tests/t8-down-stash.sh
+  T9    —  (not automated)
+  T10   lpar-tests/t10-stats-lifetime.sh
+  T11   lpar-tests/t11-debugfs-geometry.sh
+  T12   lpar-tests/t12-stats-debugfs.sh
+  T13   lpar-tests/t13-legacy.sh
+  T14   lpar-tests/t14-rx-cycle.sh
+  T15   —  (not automated)
+  T16   lpar-tests/t16-hcall-deltas.sh
+  T17   lpar-tests/t17-down-no-live-irqs.sh
+  T18   —  (not automated)
+  T19   lpar-tests/t19-set-channels.sh
+  T20   lpar-tests/t20-reload-restore-mq.sh
+  T21   lpar-tests/t21-rss-hfunc.sh
+  T22   lpar-tests/t22-stats-coherence.sh
+  T23   lpar-tests/t23-probe-real-rx.sh
+  T24   lpar-tests/t24-qstats-abi.sh
+  T25   lpar-tests/t25-mq-fallback.sh
+  T26   lpar-tests/t26-tx-shrink.sh
+  T27   lpar-tests/t27-reopen-rx-mode.sh
+  T28   lpar-tests/t28-mem-pressure-rx.sh
+  T29   lpar-tests/t29-jumbo-mq.sh
+  T30   lpar-tests/t30-netpoll-rx.sh
+  T31   lpar-tests/t31-gso-headers.sh
+  T32   lpar-tests/t32-open-fail-reset.sh
+
+  Note: t8 covers only the T8 stash path; T17 is t17-down-no-live-irqs.sh.
+  "—" rows exist as plan text but have no automated script yet.
+
 PHYP contract (confirmed — do not treat as must-fix regressions)
 -----------------------------------------------------------------
 * Open: enable-before-post OR post-before-enable both OK for interrupts.
@@ -137,6 +175,7 @@ Test details
 --------------------------------------------------------------------
 
 T1 — SQ bring-up / tear-down churn
+  Status: not automated — no lpar-tests script yet.
   ethtool -L $IFACE rx 1
   for i in $(seq 1 50); do ip link set $IFACE down; ip link set $IFACE up; done
   Gates (smoke.sh): ping -I $IFACE (not bare ping — avoids fake PASS via
@@ -146,26 +185,32 @@ T1 — SQ bring-up / tear-down churn
   Pass: no hang; pools healthy; ping -I + RX Δ OK
 
 T2 — SQ traffic + ifdown/up
+  Status: not automated — no lpar-tests script yet.
   iperf3 bidirectional; every 10s ifdown/up for ~2 min
   Pass: no hang; recovers; ping OK
 
 T3 — MQ open (replenish-before-unmask)
+  Status: not automated — no lpar-tests script yet.
   ethtool -L $IFACE rx 8; ifdown; ifup
   Immediately: ping -f -c 200 $PEER  (or short iperf)
   Pass: connectivity; no IRQ storm; optional low open loss
 
 T4 — MQ open under background RX flood
+  Status: not automated — no lpar-tests script yet.
   Peer floods toward DUT; DUT ifdown/ifup ×20
   Pass: no hang; final up OK
 
 T5 — MQ close under RX+TX load
+  Status: not automated — no lpar-tests script yet.
   rx 8; bidirectional iperf; ifdown/up every 5–10s for 2–3 min
   Pass: no softlockup; clean reopen
 
 T6 — SQ close under load
+  Status: not automated — no lpar-tests script yet.
   Same as T5 with rx 1
 
 T7 — ethtool -L cycling (iface up)
+  Status: not automated — no lpar-tests script yet.
   Pattern: 16/1/8/11/1/3/16/8/1 (clamp to max)
   Or: sudo ./rx_queue_size.sh $IFACE 2
   Pass: each -L OK; geometry checks pass; ping between steps if PEER set
@@ -181,6 +226,7 @@ T8 — ethtool -L while down (stash path)
   Pass: desired rx applied on open only (P13)
 
 T9 — -L under iperf
+  Status: not automated — no lpar-tests script yet.
   iperf clients on peer → DUT; aggressive -L 2–3 min
   Pass: no crash; scale survives; iperf may blip
 
@@ -246,6 +292,7 @@ T14 — Resize geometry triple-check (automated by rx_queue_size.sh)
           sudo … T14_CYCLE=full …   # exhaustive (slow under load)
 
 T15 — Resize under multi-flow RX (cover-letter style)
+  Status: not automated — no lpar-tests script yet.
   On DUT: iperf3 -s -p 5201..5216 -D
   On peer: iperf3 -c $DUT_IP -t 300 -P 4 -p 5201..5216 &
   On DUT: sudo PEER=$PEER ./rx_queue_size.sh $IFACE 1
@@ -270,6 +317,7 @@ T17 — Down-state stash does not touch live IRQs
         while down; open publishes stashed count
 
 T18 — Close/open preserves queue0 IRQ identity
+  Status: not automated — no lpar-tests script yet.
   Before close: read /proc/interrupts for $IFACE (queue0 line)
   ifdown; ifup (rx>=1)
   Pass: interface has working IRQ; ping OK
@@ -342,6 +390,15 @@ T24 — netdev qstats ABI
   6b: across an RX shrink device-scope counters do not go back and still
   match sysfs / -S (retired queues moved into base).
   Script: lpar-tests/t24-qstats-abi.sh
+
+T25 — mq_fallback gate: max_rx cap and -L reject path
+  MQ firmware (max_rx > current): max_rx >= 2; -L rx N (>1, <= max_rx)
+  succeeds; -L rx N > max_rx returns EINVAL.
+  Fallback firmware (max_rx == current == 1): get_channels caps at the live
+  count; -L rx 2 returns EOPNOTSUPP/EINVAL; -L rx 1 (no-op) succeeds.
+  The script auto-detects which firmware state applies and validates the
+  matching half.
+  Script: lpar-tests/t25-mq-fallback.sh
 
 T26 — TX shrink under traffic (net N1)
   ethtool -L tx down while traffic runs; RX unchanged; no oops.
@@ -445,3 +502,28 @@ Lab monoliths (root — bring-up / deep dive):
   test-legacy-veth.sh
 
 Edit: export IFACE=env9 PEER=192.168.100.2 before run-all.
+
+T30 — netpoll (netconsole) across RX queue resize
+  ibmveth_poll() also runs from netpoll context; resizing/replenishing RX
+  underneath it must not race (8d9ecac). Drives -L rx 1..max while netconsole
+  emits and a ping flood runs. Needs a live netpoll path: netconsole as a
+  module, CONFIG_NETCONSOLE_DYNAMIC (configfs), or netconsole=... on the kernel
+  cmdline. Built-in without dynamic config SKIPs with the cmdline to add.
+  Script: lpar-tests/t30-netpoll-rx.sh
+
+T31 — RX large-send / checksum header validation, small-MSS GSO
+  RX validates the header before trusting it (9486c89); TX must not coalesce
+  segments below the MSS. Active mode sweeps MSS via iperf3 against a server on
+  PEER; passive mode samples during externally driven traffic. Hard fail when
+  rx_invalid_buffer / tx_send_failed / tx_map_failed move.
+  Script: lpar-tests/t31-gso-headers.sh
+
+T32 — open-fail unwind and ifdown racing an RX -L reopen
+  Part A (always): races ip link down against an in-flight -L reopen, N rounds.
+  Part B: failslab+stack filter forces ibmveth_open() failures, then requires a
+  clean open, no leaked IRQs and flat error counters (needs
+  CONFIG_FAULT_INJECTION; SKIP otherwise).
+  Known finding on 7.4.0-rc4: ~1-2 in 10 races leave the device UP with the
+  right queue/IRQ count but RX dead; only a clean down/up recovers. Reported as
+  FAIL with a per-round dmesg excerpt.
+  Script: lpar-tests/t32-open-fail-reset.sh
