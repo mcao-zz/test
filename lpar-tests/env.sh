@@ -1703,21 +1703,63 @@ start_peer_iperf() {
 
 # Remote iperf3 server on the peer, for outbound/RX-large-send tests that need
 # a receiver (t31 active mode). Port defaults to IPERF_PORT_FIRST.
+#
+# IMPORTANT: never blanket-kill iperf3 on the peer. With AUTO_PEER_IPERF=1 the
+# suite runs its own inbound *clients* there (start_peer_iperf), and a
+# `pkill -x iperf3` (what this used to do) silently killed them, so every later
+# MQ-RX proof failed with 'bulk RX not proven (Δ=0)' until the run ended.
+peer_port_listening() {
+	peer_ssh "ss -ltn 2>/dev/null | grep -q ':$1 '" >/dev/null 2>&1
+}
+
 start_peer_server() {
 	local port=${IPERF_PORT_FIRST:-5201}
-	stop_peer_server
-	# NB: no "iperf3 -s" text in a command we also pkill on — that used to match
+	if peer_port_listening "$port"; then
+		log "peer server: $PEER_SSH already listening on $port (reusing it)"
+		PEER_SERVER_STARTED=0
+		return 0
+	fi
+	# No "iperf3 -s" text in a command we also pkill on — that used to match
 	# the remote shell's own cmdline and kill the session before it started.
 	if peer_ssh "setsid $PEER_IPERF3 -s -p $port </dev/null >/tmp/peer-iperf-s.log 2>&1 & sleep 2; ss -ltn | grep -q ':$port'" >/dev/null 2>&1; then
 		log "peer server: $PEER_SSH listening on $port"
+		PEER_SERVER_STARTED=1
+		PEER_SERVER_PORT=$port
 		return 0
 	fi
 	warn "peer server: $PEER_IPERF3 -s on $PEER_SSH:$port did not come up"
 	return 1
 }
 
+# Kill only the listener we started, and only by port (fuser), so nothing else
+# on the peer is touched.
 stop_peer_server() {
-	peer_ssh "pkill -x iperf3" >/dev/null 2>&1 || true
+	if [[ "${PEER_SERVER_STARTED:-0}" = 1 && -n "${PEER_SERVER_PORT:-}" ]]; then
+		peer_ssh "fuser -k ${PEER_SERVER_PORT}/tcp >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+	fi
+	PEER_SERVER_STARTED=0
+	return 0
+}
+
+# Suite-owned inbound load should still be flowing before an MQ-RX proof. Any
+# step that touched the peer's iperf3 (or a DUT server that died) leaves the
+# proof to fail for the wrong reason, so re-establish it when it is flat.
+ensure_auto_peer_iperf() {
+	[[ "${AUTO_PEER_IPERF:-0}" = 1 && "${EXTERNAL_IPERF:-0}" != 1 ]] || return 0
+	local before after
+	before=$(sum_rx_packets)
+	sleep 2
+	after=$(sum_rx_packets)
+	if (( after - before >= 1000 )); then
+		return 0
+	fi
+	warn "suite-owned inbound traffic is flat (Δ=$((after - before)) in 2s) — restarting DUT servers + peer clients"
+	peer_ssh_ready || { warn "cannot reach $PEER_SSH to restart peer clients"; return 1; }
+	RESTART_IPERF=0 start_iperf_servers || warn "restarting DUT iperf servers failed"
+	start_peer_iperf || { warn "restarting peer iperf clients failed"; return 1; }
+	sleep 3
+	before=$(sum_rx_packets); sleep 2; after=$(sum_rx_packets)
+	log "inbound after restart: Δ=$((after - before)) in 2s"
 	return 0
 }
 

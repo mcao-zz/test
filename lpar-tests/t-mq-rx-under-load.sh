@@ -16,5 +16,9 @@ iface_up
 ping_ok
 
 label=${1:-mq-rx-under-load}
+# Tests that touch the peer's iperf3 (t31 starts a server there) or kill DUT
+# listeners can leave no inbound flow; with AUTO_PEER_IPERF=1 re-establish it
+# instead of failing the proof for the wrong reason.
+ensure_auto_peer_iperf || true
 prove_mq_rx_under_load "$label"
 log "T-MQ-RX-UNDER-LOAD PASS"

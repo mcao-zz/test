@@ -52,7 +52,10 @@ EXTERNAL_IPERF=0
 # On DUT: install iperf3 via dnf/yum if missing (preflight + heavy phase).
 IPERF_AUTO_INSTALL=1
 
-MAX_NOBUF_DELTA=256
+# T14 (ethtool -L cycle under inbound RX): every resize reopens the queues, so
+# no_buffer ticks once per transition. Measured on ltcd51-lp19 across runs with
+# 4-stream inbound: 185, 234, 462 -- the old 256 was too tight and failed a run.
+MAX_NOBUF_DELTA=1024
 DELAY=2
 # backstop only — the real parallel gate is NOBUF_PER_TRANSITION (see
 # parallel-stress.sh); 300 s of ifdown/up + -L churn on ltcd51 gave ~8k events

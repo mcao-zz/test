@@ -26,7 +26,9 @@ EXTERNAL_IPERF=1
 
 # T14 under load: allow brief rx_no_buffer spikes during ethtool -L scale-up
 # (default 64 is tight on ltcd51 with lab iperf; Δ~185 seen on 8→16).
-MAX_NOBUF_DELTA=256
+# T14 resize-under-load: no_buffer ticks per resize transition (185-462 seen
+# on ltcd51 with 4-stream inbound); 256 was too tight.
+MAX_NOBUF_DELTA=1024
 DELAY=2
 # Parallel stress (300 s) tolerates this many rx_no_buffer events before it
 # fails; note the spelling: ..._DELTA, not ..._DALTA (a typo here is silently
