@@ -35,7 +35,7 @@ sudo ./test-veth-mq.sh -d env9 -t 192.168.100.2
 |------|---------------|--------------------|
 | DUT iface | `env9` = `192.168.1.133` | `net0` = `10.48.36.x` |
 | Peer | `192.168.1.153` | `10.48.36.153` |
-| Config | `lpar-tests/lab.conf` (from `lab.conf.example`) | switch profile in that file |
+| Config | `lpar-tests/lab.conf.<lpar>` profile | switch file (`LAB_CONF=...`) |
 
 `PEER` must be on the **same L2 as `IFACE`**. Do not use the public peer for `env9`.
 
@@ -55,6 +55,22 @@ cp lab.conf.example lab.conf   # gitignored — edit IPs/paths once
 sudo ./run_mq_all.sh           # uses lab.conf as-is
 sudo EXTERNAL_IPERF=1 ./run_mq_all.sh   # OK: one-shot knob, not IFACE/PEER
 ```
+
+**Per-LPAR profiles are committed** (`lab.conf.<lpar>`, e.g.
+`lab.conf.ltcd51-lp19`); only the *active* `lab.conf` is gitignored. Use a
+profile in place — no copy, no drift with what is in git:
+
+```bash
+cd lpar-tests
+sudo LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./preflight.sh
+sudo LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./run_mq_all.sh
+ln -sf lab.conf.ltcd51-lp19 lab.conf    # optional: make it this LPAR's default
+```
+
+When you bring up a **new LPAR**: `git clone -b veth-mq-tests`, then either add
+its own `lab.conf.<newlpar>` (recommitted, so the next person can reuse it) or
+start from `lab.conf.example`. Always run `preflight.sh` first — it is what
+catches a `PEER` on the wrong L2.
 
 Variables: `IFACE`, `PEER`, `DUT_IP`, `IBMVETH_KO`, `EXTERNAL_IPERF`,
 `IPERF_PORT_FIRST`/`LAST`, `IPERF_PARALLEL`, `IPERF_TIME` (`0` = forever),
@@ -259,8 +275,10 @@ you describe in `lab.conf`:
 | **Optional legacy LPAR or 2nd NIC** | `LEGACY="net0=x.x.x.x"` for `run_all.sh` (true `max_rx==1`) |
 | **Kernel tree** | Only for **t24**; set `KERNEL_SRC` in `lab.conf` or install headers via `modules_install` |
 
-Copy the repo (branch **`veth-mq-tests`**), `cp lpar-tests/lab.conf.example
-lab.conf`, edit IPs and `IBMVETH_KO`, run `preflight.sh` then `run_mq_all.sh`
+Copy the repo (branch **`veth-mq-tests`**), then either reuse a committed
+profile — `sudo LAB_CONF=lpar-tests/lab.conf.<lpar> ./preflight.sh` — or
+`cp lpar-tests/lab.conf.example lab.conf`, edit IPs and `IBMVETH_KO`, run
+`preflight.sh` then `run_mq_all.sh`
 or `run_all.sh`. Use **`EXTERNAL_IPERF=1`** when the lab already runs
 long-lived iperf (see two-LPAR section above).
 

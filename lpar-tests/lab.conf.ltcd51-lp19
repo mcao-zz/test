@@ -1,0 +1,64 @@
+# lab.conf.ltcd51-lp19 — committed profile: LPAR ltcd51-lp19, MQ profile, env9.
+#
+# Do not copy this over lab.conf unless you want it as this LPAR's default.
+# Use it in place:
+#   sudo LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./preflight.sh
+#   sudo LAB_CONF=$PWD/lab.conf.ltcd51-lp19 ./run_mq_all.sh
+# Or pin it:  ln -sf lab.conf.ltcd51-lp19 lab.conf
+#
+# Data path: env9 192.168.100.3  <->  peer ltcd51-lp7 192.168.100.2 (private L2).
+# iperf3 clients on the peer are started by the suite over mgmt ssh
+# (AUTO_PEER_IPERF=1, PEER_SSH=root@10.48.34.150, data path unchanged).
+# Validate a copied profile with: sudo LAB_CONF=... ./preflight.sh
+
+
+# --- profile: mq (env9 private L2) ---
+# Example sites: balco 192.168.1.x; ltcd51-lp19 192.168.100.2/3 (see README).
+IFACE=env9
+PEER=192.168.100.2
+DUT_IP=192.168.100.3
+#IBMVETH_KO=/home/ming/ibmveth-build
+EXTERNAL_IPERF=0
+
+# On DUT: install iperf3 via dnf/yum if missing (preflight + heavy phase).
+IPERF_AUTO_INSTALL=1
+
+MAX_NOBUF_DELTA=256
+DELAY=2
+PARALLEL_MAX_ERR_DALTA=4096
+
+# Optional: kernel tree with Documentation/netlink/specs/netdev.yaml (t24).
+# If unset, env.sh tries /lib/modules/$(uname -r)/{source,build} and common paths.
+# KERNEL_SRC=/data/ming/linux
+
+# Optional: fail preflight when uname -r does not match this git short SHA.
+# EXPECT_KERNEL=81a8f2902bc3
+
+# iperf (DUT servers + peer clients)
+#IPERF_PORT_FIRST=5201
+#IPERF_PORT_LAST=5216
+#IPERF_PARALLEL=4
+#IPERF_TIME=0
+# 0 = run forever (needed for T14 full / run_mq_all heavy)
+
+# Legacy adapters for run_all.sh, iface=peer, space separated. run_all
+# runs the mq profile above, then run_legacy_all.sh on each of these.
+# LEGACY="net0=10.48.36.153"
+
+# --- profile: legacy (uncomment & comment mq block above) ---
+#IFACE=env7
+#PEER=10.48.36.153
+#DUT_IP=10.48.36.133
+# IBMVETH_KO=/home/ming/ibmveth-build
+#EXTERNAL_IPERF=1
+# IPERF_PORT_FIRST=5201
+# IPERF_PORT_LAST=5204
+# IPERF_PARALLEL=2
+# IPERF_TIME=0
+
+# suite-owned peer iperf: lp7 mgmt ssh (data path stays PEER=192.168.100.2)
+AUTO_PEER_IPERF=1
+PEER_SSH=root@10.48.34.150
+PEER_SSH_KEY=/root/.ssh/lpar_tests_ed25519
+PEER_IPERF_PARALLEL=4
+PEER_IPERF_TIME=0

@@ -1,7 +1,8 @@
-# per-LPAR configs: the real one is lab.conf (not committed); the example is
+# per-LPAR configs: the *active* lab.conf is never committed. Committed, reusable
+# profiles are lab.conf.<lpar> (used via LAB_CONF=...); lab.conf.example is the
+# blank template for a brand-new LPAR.
 lpar-tests/lab.conf
-lpar-tests/lab.conf.*
-!lpar-tests/lab.conf.example
+!lpar-tests/lab.conf.*
 
 # test artefacts
 lpar-tests/verify-logs/
