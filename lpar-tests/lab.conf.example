@@ -28,6 +28,10 @@ EXTERNAL_IPERF=1
 # (default 64 is tight on ltcd51 with lab iperf; Δ~185 seen on 8→16).
 MAX_NOBUF_DELTA=256
 DELAY=2
+# Parallel stress (300 s) tolerates this many rx_no_buffer events before it
+# fails; note the spelling: ..._DELTA, not ..._DALTA (a typo here is silently
+# ignored). ltcd51 sees 8k+ under 4-stream RX, lab iperf fewer.
+PARALLEL_MAX_ERR_DELTA=4096
 
 # On DUT: install iperf3 via dnf/yum if missing (preflight + heavy phase).
 IPERF_AUTO_INSTALL=1

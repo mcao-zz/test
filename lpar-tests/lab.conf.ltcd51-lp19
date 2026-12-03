@@ -54,7 +54,7 @@ IPERF_AUTO_INSTALL=1
 
 MAX_NOBUF_DELTA=256
 DELAY=2
-PARALLEL_MAX_ERR_DALTA=4096
+PARALLEL_MAX_ERR_DELTA=4096
 
 # Optional: kernel tree with Documentation/netlink/specs/netdev.yaml (t24).
 # If unset, env.sh tries /lib/modules/$(uname -r)/{source,build} and common paths.
