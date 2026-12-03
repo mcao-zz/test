@@ -48,8 +48,12 @@ IPERF_TIME=0
 #   ssh-copy-id -i /root/.ssh/lpar_tests_ed25519.pub root@192.168.100.2
 # Then set AUTO_PEER_IPERF=1 and the heavy-phase gate starts/stops the clients
 # itself (one iperf3 client per port in IPERF_PORTS, -P PEER_IPERF_PARALLEL).
+# NOTE: PEER (above) is the DATA-path address the tests measure traffic on;
+# PEER_SSH is a management address that can log in, often a different NIC:
+#   PEER=192.168.100.2        PEER_SSH=root@10.48.34.150   (ltcd51-lp7)
+# AUTO_PEER_IPERF requires EXTERNAL_IPERF=0 (the suite must own both ends).
 #AUTO_PEER_IPERF=1
-#PEER_SSH=root@192.168.100.2
+#PEER_SSH=root@10.48.34.150
 #PEER_SSH_KEY=/root/.ssh/lpar_tests_ed25519
 #PEER_IPERF_PARALLEL=4
 #PEER_IPERF_TIME=0

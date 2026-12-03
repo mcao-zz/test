@@ -158,7 +158,8 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
     T28_MODE=stress      t28 via stress-ng instead of failslab
     T29_MTU=9000         t29 jumbo MTU
     T30_SECS / T30_PING_BURST  t30 netpoll resize window / flood size
-    T31_SECS / T31_SMALL_MSS   t31 iperf duration / MSS probe (536)
+    T31_SECS / T31_SMALL_MSS   t31 iperf duration / MSS below MIN_LSO_MSS (200)
+    T31_MID_MSS                t31 MSS above the LSO threshold (536)
     T32_ROUNDS / T32_PROB      t32 down/-L race rounds (5) / failslab % (60)
     AUTO_PEER_IPERF=1         suite starts/stops peer iperf (no manual lp7 login)
     PEER_SSH / PEER_SSH_KEY   peer login target (root@$PEER) and key

@@ -1579,6 +1579,15 @@ peer_ssh() {
 
 peer_ssh_ready() {
 	[[ "${AUTO_PEER_IPERF:-0}" = 1 ]] || return 1
+	# EXTERNAL_IPERF=1 suppresses start_iperf_servers(), so peer clients would
+	# have nothing to connect to and exit immediately. That combination is a
+	# silent misconfiguration; refuse it loudly.
+	if [[ "${EXTERNAL_IPERF:-0}" = 1 ]]; then
+		warn "AUTO_PEER_IPERF=1 has no effect while EXTERNAL_IPERF=1"
+		warn "  (the suite suppresses its local iperf3 servers, so peer clients fail)"
+		warn "  set EXTERNAL_IPERF=0 to let the suite own both ends"
+		return 1
+	fi
 	command -v ssh >/dev/null 2>&1 || { warn "AUTO_PEER_IPERF: no ssh client on DUT"; return 1; }
 	if ! peer_ssh true >/dev/null 2>&1; then
 		warn "AUTO_PEER_IPERF: cannot ssh $PEER_SSH"
@@ -1604,6 +1613,7 @@ start_peer_iperf() {
 		cmd+="$PEER_IPERF3 -c $ip -t $PEER_IPERF_TIME -P $PEER_IPERF_PARALLEL -p $p >/dev/null 2>&1 & "
 	done
 	cmd+="wait"
+	stop_peer_iperf
 	log "peer iperf: $PEER_SSH -> $ip ports [$ports] P=$PEER_IPERF_PARALLEL t=$PEER_IPERF_TIME"
 	# shellcheck disable=SC2086
 	peer_ssh "$cmd" >"$LOGDIR/peer-iperf.log" 2>&1 &
@@ -1617,9 +1627,29 @@ start_peer_iperf() {
 	return 0
 }
 
+# Remote iperf3 server on the peer, for outbound/RX-large-send tests that need
+# a receiver (t31 active mode). Port defaults to IPERF_PORT_FIRST.
+start_peer_server() {
+	local port=${IPERF_PORT_FIRST:-5201}
+	stop_peer_server
+	# NB: no "iperf3 -s" text in a command we also pkill on — that used to match
+	# the remote shell's own cmdline and kill the session before it started.
+	if peer_ssh "setsid $PEER_IPERF3 -s -p $port </dev/null >/tmp/peer-iperf-s.log 2>&1 & sleep 2; ss -ltn | grep -q ':$port'" >/dev/null 2>&1; then
+		log "peer server: $PEER_SSH listening on $port"
+		return 0
+	fi
+	warn "peer server: $PEER_IPERF3 -s on $PEER_SSH:$port did not come up"
+	return 1
+}
+
+stop_peer_server() {
+	peer_ssh "pkill -x iperf3" >/dev/null 2>&1 || true
+	return 0
+}
+
 stop_peer_iperf() {
 	[[ -n "${PEER_IPERF_PID:-}" ]] && { kill "$PEER_IPERF_PID" 2>/dev/null || true; PEER_IPERF_PID=""; }
-	peer_ssh "pkill -f '$PEER_IPERF3 -c '" >/dev/null 2>&1 || true
+	peer_ssh "pkill -x iperf3" >/dev/null 2>&1 || true
 	return 0
 }
 

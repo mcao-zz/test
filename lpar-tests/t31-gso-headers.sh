@@ -22,7 +22,8 @@ DIR=$(cd "$(dirname "$0")" && pwd)
 . "$DIR/env.sh"
 
 : "${T31_SECS:=8}"
-: "${T31_SMALL_MSS:=536}"
+: "${T31_SMALL_MSS:=200}"     # below IBMVETH_MIN_LSO_MSS (224)
+: "${T31_MID_MSS:=536}"       # above it: GSO must stay enabled
 : "${T31_PASSIVE_SECS:=5}"
 
 need_root
@@ -56,24 +57,51 @@ run_iperf() { # $1=seconds $2=extra args
 
 have_iperf3 || { log "SKIP T31: iperf3 not installed"; exit 0; }
 
+t31_cleanup() {
+	[[ "${T31_STARTED_SERVER:-0}" = 1 ]] && stop_peer_server
+	restore_state
+}
+trap t31_cleanup EXIT
+
 log "=== T31 GSO / header validation on $IFACE (mss=$T31_SMALL_MSS) ==="
 snapshot
 
-if run_iperf 2 ""; then
+ACTIVE=0
+run_iperf 2 "" && ACTIVE=1
+if [[ "$ACTIVE" = 0 && "${AUTO_PEER_IPERF:-0}" = 1 ]] && peer_ssh_ready; then
+	log "no server on $PEER — starting one on $PEER_SSH"
+	if start_peer_server; then
+		T31_STARTED_SERVER=1
+		run_iperf 2 "" && ACTIVE=1
+	fi
+fi
+
+if [[ "$ACTIVE" = 1 ]]; then
 	# ------------------------------------------------------------ active ----
 	log "peer iperf3 server reachable — active MSS sweep"
 
-	log "--- 1. small MSS $T31_SMALL_MSS (forward) ---"
+	log "--- 1. MSS $T31_SMALL_MSS < MIN_LSO_MSS: GSO must be disabled ---"
 	snapshot
 	run_iperf "$T31_SECS" "--set-mss $T31_SMALL_MSS" || warn "iperf3 small-MSS run failed"
 	check_errors "small-mss"
 	txl=$(stat_val tx_large_packets); txl=${txl:-0}
-	if [[ "$txl" -gt "$TXL0" ]]; then
-		warn "tx_large_packets +$((txl-TXL0)) at MSS $T31_SMALL_MSS (expected 0: GSO should stay off)"
-	else
-		ok "tx_large_packets unchanged with small MSS (GSO disabled as intended)"
-	fi
+	[[ "$txl" -eq "$TXL0" ]] || \
+		die "tx_large_packets +$((txl-TXL0)) at MSS $T31_SMALL_MSS: GSO/LSO was used below IBMVETH_MIN_LSO_MSS"
+	ok "tx_large_packets unchanged at MSS $T31_SMALL_MSS (GSO disabled as intended)"
+	# ndo_features_check warns once per device lifetime; a consumed warning is
+	# still consistent with the disable, so this is a warning only.
+	dmesg 2>/dev/null | grep -q 'too small for LSO' \
+		&& ok "driver logged 'MSS too small for LSO'" \
+		|| warn "no 'MSS too small for LSO' in dmesg (warn_once may already be consumed)"
 	ping_ok || die "ping broken after small-MSS run"
+
+	log "--- 1b. MSS $T31_MID_MSS > MIN_LSO_MSS: GSO must stay enabled ---"
+	snapshot
+	run_iperf "$T31_SECS" "--set-mss $T31_MID_MSS" || warn "iperf3 mid-MSS run failed"
+	check_errors "mid-mss"
+	txl=$(stat_val tx_large_packets); txl=${txl:-0}
+	[[ "$txl" -gt "$TXL0" ]] && ok "tx_large_packets +$((txl-TXL0)) at MSS $T31_MID_MSS (GSO kept)" \
+		|| warn "tx_large_packets unchanged at MSS $T31_MID_MSS (large-send not engaged)"
 
 	log "--- 2. default MSS (forward, TX GSO) ---"
 	snapshot
