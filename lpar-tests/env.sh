@@ -95,19 +95,24 @@ iface_driver() {
 	basename "$(readlink -f "/sys/class/net/$1/device/driver" 2>/dev/null)" 2>/dev/null
 }
 assert_reload_safe() {
-	local mg drv
+	# Arg: driver about to be reloaded (default ibmveth). Reloading a driver
+	# that carries the mgmt/default route kills the box's own session, so refuse
+	# -- this applies to ibmvnic too when it is the mgmt NIC (vnic testing).
+	local want=${1:-ibmveth} mg drv
 	mg=$(mgmt_iface)
 	[[ -n "$mg" ]] || return 0
 	drv=$(iface_driver "$mg")
-	[[ "$drv" = ibmveth ]] || return 0
+	[[ "$drv" = "$want" ]] || return 0
 	if [[ "${FORCE_RELOAD:-0}" = 1 ]]; then
-		log "WARN: mgmt interface $mg is ibmveth; reloading anyway (FORCE_RELOAD=1)"
+		log "WARN: mgmt interface $mg is $want; reloading anyway (FORCE_RELOAD=1)"
 		return 0
 	fi
-	die "refusing to reload ibmveth: management interface $mg (default route) is ibmveth.
+	die "refusing to reload $want: management interface $mg (default route) uses $want.
      rmmod unloads it too, which drops this session and any jump host.
-     Run this on an LPAR whose mgmt NIC uses another driver, or re-run with
-     FORCE_RELOAD=1 from a confirmed serial/HMC console."
+     Fix by moving the main IP to another NIC first (verified, with rollback):
+       ./mgmt-nic.sh verify <iface>     # is <iface> on the mgmt L2 at all?
+       ./mgmt-nic.sh move <iface>
+     Or re-run with FORCE_RELOAD=1 from a confirmed serial/HMC console."
 }
 
 need_peer() {

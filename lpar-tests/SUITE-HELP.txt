@@ -141,7 +141,23 @@ Knobs (sudo KEY=val ./run_….sh  or  ./run_….sh KEY=val)
                          /lib/modules for this kernel. Put it in lab.conf as
                          the LPAR default; IBMVETH_KO=<path> on the sudo line
                          overrides it for one run.
+    FORCE_RELOAD=1       Reload the module even though the mgmt/default-route
+                         NIC uses that same driver (default: refuse). Which
+                         driver is "unsafe" follows the reload target, so it
+                         also covers ibmvnic when mgmt sits on the vNIC.
+                         Console/HMC access only — see mgmt-nic.sh below.
     LAB_FULL=1           Also run root test-veth-mq.sh from lab-smoke
+
+  Mgmt NIC (reload safety, ./mgmt-nic.sh):
+    ./mgmt-nic.sh status        mgmt iface/IP/gw/driver + which reload is safe
+    ./mgmt-nic.sh verify IFACE  arping the gateway out of IFACE (no changes):
+                                does IFACE even share the mgmt VLAN?
+    ./mgmt-nic.sh move IFACE    move the main IP there (NM, verified, rollback)
+    ./mgmt-nic.sh rollback      undo the last move
+    Needed because rmmod unloads every netdev of a driver: test ibmveth with
+    mgmt on the ibmvnic vNIC, test ibmvnic with mgmt on the ibmveth trunk.
+    A vNIC port on another VLAN/PVID fails 'verify' — fix it on the VIOS side
+    first, otherwise the move strands the LPAR with no default route.
 
   Fine-grained SKIP_* (MQ): SKIP_LAB SKIP_SMOKE SKIP_T13 SKIP_STATS
     SKIP_T24 SKIP_T22 SKIP_T10 SKIP_T11 SKIP_T25 SKIP_STASH SKIP_T17

@@ -320,6 +320,33 @@ results are not interchangeable with LPAR sign-off.
 Scripts may reload `ibmveth`, bounce interfaces, and change queue
 counts. Prefer console or an alternate management path.
 
+`rmmod ibmveth` unloads **every** ibmveth netdev, including one carrying the
+default route, so the suites refuse to reload when the mgmt NIC uses the driver
+being reloaded (`assert_reload_safe`, driver-aware: it also covers `ibmvnic`
+when mgmt sits on the vNIC). `FORCE_RELOAD=1` overrides it — console/HMC only.
+
+The fix is to keep the driver under test away from the mgmt path:
+
+```bash
+./lpar-tests/mgmt-nic.sh status        # who owns mgmt, which reload is safe
+./lpar-tests/mgmt-nic.sh verify env3   # arping the gw out of env3 (no changes)
+./lpar-tests/mgmt-nic.sh move env3     # move the main IP (verified + rollback)
+./lpar-tests/mgmt-nic.sh rollback      # undo
+```
+
+Test **ibmveth** with mgmt on the `ibmvnic` vNIC; test **ibmvnic** with mgmt on
+the ibmveth trunk (`net0`). Both directions are the same command.
+
+**The L2 probe is the important part.** A vNIC port usually sits on a different
+VLAN/PVID than the trunk's untagged mgmt VLAN; moving the IP there leaves the
+LPAR with no default route and no ssh. `verify` catches that first — it is why
+`env3` cannot take over mgmt on ltcd51-lp19 without a VIOS-side VLAN change.
+
+Measured on ltcd51-lp19 when mgmt *is* on the veth being reloaded: `net0` was
+gone **3.8 s** (PHYP re-probe + NM re-activation), the whole dyndbg reload took
+19 s, and mgmt came back with the same IP — survivable, but unlucky timing
+(module fails to re-probe) leaves the box unreachable.
+
 ## Logs
 
 - MQ tests: `/tmp/ibmveth-mq-test-results/`
